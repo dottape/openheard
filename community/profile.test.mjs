@@ -10,11 +10,17 @@ const products = ["Garden", "Field", "Forest"].map(name => ({
   id: name.toLowerCase(), name, domain: name.toLowerCase() + ".example",
   logoWidth: 72, logoHeight: 72, background: "#111111", foreground: "#ffffff",
 }));
-const single = { ...profile, products:products.slice(0,1), categories:[], authProviders:["magic-link"] };
+const { hostedLoginOrigin, ...base } = profile;
+const single = { ...base, products:products.slice(0,1), categories:[], authProviders:["magic-link"] };
 
 test("only explicit providers, known category products and safe fields reach the build", () => {
   validate(profile);
   validate(single);
+  validate({ ...profile, authProviders:["community"], hostedLoginOrigin: "https://login.example" });
+  for (const origin of ["http://login.example", "https://" + profile.host, "https://login.example/other"]) {
+    assert.throws(() => validate({ ...profile, authProviders:["community"], hostedLoginOrigin: origin }));
+  }
+  assert.throws(() => validate({ ...single, hostedLoginOrigin: "https://login.example" }));
   validate({ ...single, authProviders:["password","google","magic-link"] });
   for (const override of [
     { token:"private" }, { products:[] }, { products:[products[0],products[0]] },
@@ -31,7 +37,7 @@ test("only explicit providers, known category products and safe fields reach the
 });
 
 test("legacy profiles keep two products, the existing provider and category mappings", () => {
-  const {products: _,categories,authProviders,...settings} = profile;
+  const {products: _,categories,authProviders,...settings} = base;
   const legacy = normalize({...settings,primary:{...products[0],board:"docs"},secondary:{...products[1],board:"player"}});
   assert.deepEqual(legacy.authProviders,["community"]);
   assert.deepEqual(legacy.products,products.slice(0,2));

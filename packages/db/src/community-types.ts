@@ -25,6 +25,7 @@ export type AuthProvider = "community" | "password" | "magic-link" | "google";
 export type CommunityProfile = {
   host: string;
   identityOrigin: string;
+  hostedLoginOrigin?: string;
   identityQuery: string;
   identityId: string;
   signInPath: string;

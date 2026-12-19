@@ -1,5 +1,6 @@
 import { createStartHandler, defaultStreamHandler } from "@tanstack/react-start/server";
 import { edgeCacheKey, hasSessionCookie, isImmutableAsset, isPrivatePath, isPublicCacheable } from "./lib/cache";
+import { profile } from "@openheard/db/community";
 import { frameAncestorsFor } from "./lib/widget-frame";
 
 const handler = createStartHandler(defaultStreamHandler);
@@ -70,6 +71,11 @@ export default {
 
 async function handle(request: Request, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/identity/") ||
+      (profile.hostedLoginOrigin && url.pathname === "/login" && url.searchParams.get("admin") !== "1" && !hasSessionCookie(request))) {
+    const { hostedLogin } = await import("./lib/hosted-login");
+    return hostedLogin(request);
+  }
   if (url.pathname.startsWith("/api/mobile/v1/")) {
     const { mobile } = await import("./lib/mobile");
     return mobile(request);

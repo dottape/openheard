@@ -10,7 +10,7 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { eq } from "drizzle-orm";
 
 import { accessConfigFrom, cloudflareAccess } from "./cloudflare-access";
-import { communityIdentity, type IdentityService } from "./identity";
+import { communityIdentity, type IdentityService, type HostedUser } from "./identity";
 import { createKvSecondaryStorage, type KV } from "./kv-secondary-storage";
 
 // Self-hosters send from their own Email Sending domain via EMAIL_FROM / EMAIL_FROM_NAME.
@@ -47,7 +47,7 @@ export function configuredProviders(): typeof profile.authProviders {
   return localBootstrap() && profile.authProviders.includes("community") ? ["password"] : profile.authProviders;
 }
 
-export function createAuth(opts?: { demo?: boolean }) {
+export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
   const db = createDb();
   // Browsers refuse Domain=localhost cookies, so cross-subdomain sessions only
   // apply on a real root domain. Locally you sign in per subdomain.
@@ -178,7 +178,7 @@ export function createAuth(opts?: { demo?: boolean }) {
     plugins: [
       cloudflareAccess(access),
       ...(federated ? [communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY,
-        Boolean((env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS))] : []),
+        Boolean((env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS), opts?.hostedUser)] : []),
       ...(magic ? [magicLink({
         sendMagicLink: async ({ email, url }, ctx?) => {
           let link = url;
