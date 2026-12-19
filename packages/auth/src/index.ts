@@ -10,6 +10,7 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { eq } from "drizzle-orm";
 
 import { accessConfigFrom, cloudflareAccess } from "./cloudflare-access";
+import { bindHostedSession, hostedSession } from "./hosted-session";
 import { communityIdentity, type IdentityService, type HostedUser } from "./identity";
 import { createKvSecondaryStorage, type KV } from "./kv-secondary-storage";
 
@@ -63,6 +64,8 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
   const providers = configuredProviders();
   const bootstrap = localBootstrap();
   const federated = providers.includes("community");
+  const hostedClient = federated && profile.hostedOAuthClientId;
+  const identity = (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY;
   const password = providers.includes("password");
   const google = providers.includes("google") && googleId && googleSecret;
   const magic = providers.includes("magic-link");
@@ -93,7 +96,7 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
     },
     session: {
       cookieCache: {
-        enabled: true,
+        enabled: !hostedClient,
         maxAge: 300,
       },
     },
@@ -143,6 +146,14 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
             const [owner] = await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, session.userId)).limit(1);
             if (owner?.role !== "admin") return false;
           },
+          after: async (session, ctx) => {
+            if (!hostedClient) return;
+            if (ctx?.path === "/sign-in/email") {
+              await bindHostedSession(db, hostedClient, session, null);
+            } else if (ctx?.path === profile.signInPath && opts?.hostedUser?.grantId) {
+              await bindHostedSession(db, hostedClient, session, opts.hostedUser.grantId);
+            }
+          },
         },
       },
       user: {
@@ -177,7 +188,8 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
     baseURL: env.BETTER_AUTH_URL || undefined,
     plugins: [
       cloudflareAccess(access),
-      ...(federated ? [communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY,
+      ...(hostedClient ? [hostedSession(db, hostedClient, identity)] : []),
+      ...(federated ? [communityIdentity(db, identity,
         Boolean((env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS), opts?.hostedUser)] : []),
       ...(magic ? [magicLink({
         sendMagicLink: async ({ email, url }, ctx?) => {
