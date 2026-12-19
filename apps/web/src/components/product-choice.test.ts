@@ -11,8 +11,8 @@ function options(value: ProductChoice | null) {
 test("signup requires a deliberate product choice", () => {
   const html = options(null);
   expect(html).toContain("<legend");
-  expect(html.match(/type="radio"/g)).toHaveLength(3);
-  expect(html.match(/required=""/g)).toHaveLength(3);
+  expect(html.match(/type="radio"/g)).toHaveLength(productChoices.length);
+  expect(html.match(/required=""/g)).toHaveLength(productChoices.length);
   expect(html).not.toContain('checked=""');
   for (const product of productChoices) expect(html).toContain(productLabel(product));
 });

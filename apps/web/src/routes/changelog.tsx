@@ -1,4 +1,4 @@
-import { profile } from "@openheard/db/community";
+import { releasePrefixes } from "@/lib/products";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@openheard/ui/components/dialog";
 import { Input } from "@openheard/ui/components/input";
 import { Textarea } from "@openheard/ui/components/textarea";
@@ -188,7 +188,7 @@ function EntryDialog({ entry, onClose }: { entry: Entry | null | "new"; onClose:
       <DialogContent className="max-w-2xl rounded-xl border-input bg-card">
         <DialogHeader>
           <DialogTitle>{e ? "Edit entry" : "New changelog entry"}</DialogTitle>
-          <DialogDescription>Start the title with “{profile.primary.name} · ” or “{profile.secondary.name} · ” to email subscribers who chose that product. Publishing marks linked posts as shipped. Voting does not subscribe anyone to release notes.</DialogDescription>
+          <DialogDescription>Start the title with {releasePrefixes} to email subscribers who chose that product. Publishing marks linked posts as shipped. Voting does not subscribe anyone to release notes.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
           <Input placeholder="What shipped" value={title} onChange={(ev) => setTitle(ev.target.value)} aria-label="Entry title" className="h-10 text-[14px] font-semibold" />

@@ -2,7 +2,7 @@ import { profile } from "@openheard/db/community";
 // The emails that close the loop with voters: a post changed status, a
 // changelog entry went out, and the changelog double opt-in. Pure string
 // building; lib/notify.ts decides who gets them.
-import { productBrand, productLabel, subscriptionLabel, type ProductChoice } from "./products";
+import { publications, productBrand, productLabel, subscriptionLabel, type ProductChoice } from "./products";
 import { escapeHtml } from "./email";
 
 // Match the Community palette without depending on web fonts or remote assets.
@@ -33,7 +33,7 @@ function layout(product: ProductChoice, content: string, controls: string) {
     <tr><td style="padding: 24px 18px;">
       <div style="${TEXT} max-width: 520px; margin: 0 auto; overflow-wrap: anywhere; word-wrap: break-word;">
         <div style="border-bottom: 2px solid #181a1b; padding-bottom: 12px; margin-bottom: 24px;">
-          ${product === "both" ? mark(profile.primary.id) + mark(profile.secondary.id) : mark(product)}
+          ${product === "both" ? publications.map(({ id }) => mark(id)).join("") : mark(product)}
           <p style="${MONO} color: #474a48; font-size: 14px; margin: 0;">${escapeHtml(communityName(product))}</p>
         </div>
         ${content}
@@ -86,7 +86,7 @@ export function statusChangeEmail(input: {
   note?: string | null;
   unsubs: Unsub[];
 }): Rendered {
-  const { workspaceName, postTitle, postUrl, from, to, note, unsubs, product = profile.primary.id } = input;
+  const { workspaceName, postTitle, postUrl, from, to, note, unsubs, product = publications[0].id } = input;
   const brand = input.product ? productLabel(product) : workspaceName;
   const subject = `${oneLine(postTitle, 80)} is now ${oneLine(to.label, 30).toLowerCase()}`;
   const why = "You chose to receive status updates on posts you wrote, voted on or commented on.";

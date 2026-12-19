@@ -11,6 +11,7 @@ import { RailItem, RailLabel, Shell } from "@/components/shell";
 import { FeedSkeleton } from "@/components/states";
 import { VoteButton } from "@/components/vote-button";
 import { listPosts } from "@/functions/posts";
+import { communityCategory } from "@/lib/community-category";
 import { openSignIn, takeComposerRequest } from "@/lib/pending-action";
 import { roadmapStatuses } from "@/lib/status";
 import { ago } from "@/lib/time";
@@ -129,6 +130,8 @@ function BoardPage() {
   const canPost = signedIn && (root.workspace.whoCanPost !== "members" || root.user?.role !== "guest");
   const filtered = !!(search.q || search.status || search.board);
   const selectedBoard = root.boards.find((b) => b.id === search.board);
+  const category = selectedBoard && communityCategory(root.workspace.id, selectedBoard.id);
+  const linkedProduct = profile.products.find(product => product.id === category?.product);
 
   function tryCompose() {
     if (!signedIn) {
@@ -170,7 +173,7 @@ function BoardPage() {
           {selectedBoard.description && <p className="text-sm text-muted-foreground">{selectedBoard.description}</p>}
           <div className="flex flex-wrap gap-4 text-sm">
             {root.workspace.showRoadmap && <Link to="/roadmap" search={{ board: selectedBoard.id }} className="text-link hover:underline">Roadmap</Link>}
-            {selectedBoard.id === profile.secondary.board && <a href={`https://${profile.secondary.domain}/`} className="text-link hover:underline">Open {profile.secondary.name} ↗</a>}
+            {category?.link && <a href={category.link} className="text-link hover:underline">Open {linkedProduct?.name ?? selectedBoard.name} ↗</a>}
           </div>
         </div>
       )}

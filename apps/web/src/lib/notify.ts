@@ -1,4 +1,5 @@
 import { profile } from "@openheard/db/community";
+import { communityCategory } from "./community-category";
 // Who hears about a status change or a changelog entry, and the sending.
 // Server-only: it pulls the database in. Server functions import it inside
 // their handlers.
@@ -176,7 +177,7 @@ export async function buildStatusEmails(input: {
   const key = input.key ?? (await secret());
   const [record] = await db.select({ board: post.boardId }).from(post).where(and(eq(post.id, change.postId), eq(post.workspaceId, workspace.id)));
   if (!record) return [];
-  const product = record.board === profile.secondary.board ? profile.secondary.id : profile.primary.id;
+  const product = communityCategory(workspace.id, record.board)?.product ?? profile.products[0].id;
   const postUrl = `${origin}/p/${change.postId}`;
   return Promise.all(
     recipients.map(async (r) => {

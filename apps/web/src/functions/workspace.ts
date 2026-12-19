@@ -3,6 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, asc, count, eq } from "drizzle-orm";
 import { z } from "zod";
 
+import { categoryBoard } from "@/lib/community-category";
 import { getCached, setCached } from "@/lib/kv-cache";
 import { rootDomain, sessionMiddleware } from "@/lib/session";
 import type { listStatuses } from "@/lib/status-db";
@@ -45,11 +46,6 @@ async function fetchWorkspaceData(wsId: string): Promise<WorkspaceCache> {
 
 // Everything the shell needs on every page: workspace, boards with counts,
 // tags, status counts, and who is looking.
-async function googleSignIn() {
-  const { env } = await import("@openheard/env/server");
-  return !!(env as unknown as { GOOGLE_CLIENT_ID?: string }).GOOGLE_CLIENT_ID;
-}
-
 // Share image for link previews; empty keeps the openheard one.
 async function ogImage() {
   const { env } = await import("@openheard/env/server");
@@ -102,7 +98,6 @@ export const getWorkspace = createServerFn({ method: "GET" })
         helpArticles: 0,
         user: context.user,
         ownWorkspaces,
-        googleSignIn: await googleSignIn(),
         ogImage: await ogImage(),
         links: await siteLinks(),
       };
@@ -114,8 +109,8 @@ export const getWorkspace = createServerFn({ method: "GET" })
       rootDomain: await rootDomain(),
       marketing: context.marketing,
       ...data,
+      boards: data.boards.map(b => categoryBoard(ws.id, b)),
       user: context.user,
-      googleSignIn: await googleSignIn(),
       ogImage: await ogImage(),
       links: await siteLinks(),
     };

@@ -13,8 +13,9 @@ export const counts = `
  GROUP BY p.board_id, s.kind`;
 export const releases = "SELECT COUNT(*) AS total FROM changelog_entry WHERE workspace_id='default' AND published_at<=unixepoch()*1000";
 
-export function summary(groups, changelog, now = new Date()) {
-  const boards = { rfc:0, ideas:0, support:0, showcase:0, developers:0, [profile.secondary.board]:0, [profile.primary.board]:0 };
+export function summary(groups, changelog, now = new Date(), categories = profile.categories) {
+  const boards = Object.fromEntries(categories.map(({ id }) => [id, 0]));
+  const rfcBoards = new Set(categories.filter(({ kind }) => kind === 'rfc').map(({ id }) => id));
   const statuses = { open:0, review:0, planned:0, progress:0, done:0, closed:0 };
   const totals = () => ({ posts:0, comments:0, votes:0, downvotes:0 });
   const result = { asOf:now.toISOString(), ...totals(), boards, statuses, rfc:totals(), changelog };
@@ -24,7 +25,7 @@ export function summary(groups, changelog, now = new Date()) {
     statuses[row.kind] += row.posts;
     for (const key of ['posts','comments','votes','downvotes']) {
       result[key] += row[key];
-      if (row.board === 'rfc') result.rfc[key] += row[key];
+      if (rfcBoards.has(row.board)) result.rfc[key] += row[key];
     }
   }
   return result;
@@ -32,7 +33,10 @@ export function summary(groups, changelog, now = new Date()) {
 
 export async function analytics(request, db, ctx) {
   if (request.method !== 'GET') return new Response(null, {status:405,headers:{Allow:'GET'}});
-  const key = new Request('https://' + profile.host + profile.analyticsPath);
+  const url = new URL(profile.analyticsPath, 'https://' + profile.host);
+  // A changed category allowlist must not reuse a previous aggregation.
+  url.searchParams.set('boards', JSON.stringify(profile.categories.map(({id, kind}) => [id, kind])));
+  const key = new Request(url);
   const cached = await caches.default.match(key);
   if (cached) return cached;
   const [data, news] = await db.batch([db.prepare(counts), db.prepare(releases)]);

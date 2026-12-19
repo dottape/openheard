@@ -95,10 +95,12 @@ export const getEmailPrefs = createServerFn({ method: "GET" })
     ]);
     const verified = account?.verified && normalizeEmail(account.email) === email;
     const off = new Set(outs.map((o) => o.kind));
+    const selected = sub?.product === "both" && productChoices.length === 1 ? productChoices[0] : sub?.product;
+    const active = verified && selected && productChoices.includes(selected) && !off.has("changelog");
     return {
       followedPosts: Boolean(verified && status) && !off.has("status"),
-      changelog: Boolean(verified && sub) && !off.has("changelog"),
-      product: verified && sub && !off.has("changelog") ? sub.product : null,
+      changelog: Boolean(active),
+      product: active ? selected : null,
       workspaceStatusEmails: isAdmin(context.user) ? context.workspace.statusEmails : undefined,
     };
   });

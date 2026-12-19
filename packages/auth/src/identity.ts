@@ -89,10 +89,23 @@ export function communityIdentity(db: Db, service?: IdentityService) {
   } satisfies BetterAuthPlugin;
 }
 
-export function permittedAuthRoute(request: Request, origin: string): boolean {
+// Expose no management, account-linking or unconfigured provider endpoints.
+export function permittedAuthRoute(request: Request, origin: string, providers = profile.authProviders): boolean {
   const url = new URL(request.url);
-  if (url.origin !== origin) return false;
-  if (request.method === "GET") return url.pathname === "/api/auth/get-session";
+  if (url.origin !== origin || !url.pathname.startsWith("/api/auth/")) return false;
+  const path = url.pathname.slice("/api/auth".length);
+  const community = providers.includes("community");
+  const password = providers.includes("password");
+  if (request.method === "GET") {
+    return path === "/get-session" ||
+      (password && (path === "/verify-email" || /^\/reset-password\/[A-Za-z0-9_-]+$/.test(path))) ||
+      (providers.includes("magic-link") && path === "/magic-link/verify") ||
+      (providers.includes("google") && path === "/callback/google");
+  }
   if (request.method !== "POST" || request.headers.get("origin") !== origin) return false;
-  return ["/api/auth" + profile.signInPath, "/api/auth/sign-in/email", "/api/auth/sign-out"].includes(url.pathname);
+  return path === "/sign-out" ||
+    (community && (path === profile.signInPath || path === "/sign-in/email")) ||
+    (password && ["/sign-in/email", "/sign-up/email", "/request-password-reset", "/reset-password", "/send-verification-email"].includes(path)) ||
+    (providers.includes("magic-link") && path === "/sign-in/magic-link") ||
+    (providers.includes("google") && path === "/sign-in/social");
 }
