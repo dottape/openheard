@@ -248,12 +248,28 @@ describe("Delegated mobile client", () => {
       expect(target.origin).toBe(host);
       const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
       const state = target.searchParams.get("state")!;
-      const finish = (source = host, value = state) => hostedLogin(new Request(h.origin + "/api/identity/callback", {
+      const finish = (source = host, value = state, extra = "") => hostedLogin(new Request(h.origin + "/api/identity/callback", {
         method: "POST", headers: { origin: source, cookie, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ state: value, code }),
+        body: new URLSearchParams({ state: value, code }).toString() + extra,
       }));
       return { finish, target };
     }
+    it("binds a supported language to the approval without changing the app request", async () => {
+      const { mobile } = await import("./mobile");
+      const { finish } = await launch(authorize.slice(h.origin.length));
+      for (const extra of ["&lang=de", "&lang=fr&lang=en", "&lang=", "&unexpected=fr"]) {
+        expect((await finish(host, undefined, extra)).status).toBe(400);
+      }
+      expect(issuer().hostedRedeem).not.toHaveBeenCalled();
+      const approved = await finish(host, undefined, "&lang=it");
+      expect(approved.headers.get("location")).toBe(authorize);
+      const cookie = approved.headers.getSetCookie().find(c => c.startsWith("__Host-community-approval="))!.split(";")[0]!;
+      const consent = await mobile(new Request(authorize, { headers: { cookie, "accept-language": "fr" } }));
+      expect(consent.headers.get("content-language")).toBe("it");
+      expect(await consent.text()).toContain("Annulla");
+      const tampered = await mobile(new Request(authorize, { headers: { cookie: cookie.replace(/\.it$/, ".es") } }));
+      expect(tampered.status).toBe(303);
+    });
     it("keeps a verified administrator limited to member capabilities in mobile sessions", async () => {
       await h.db.insert(schema.user).values({ id: "owner", name: "Original", role: "admin", email: address });
       await h.db.insert(schema.membership).values({ userId: "owner", workspaceId: "default", role: "admin" });
@@ -359,6 +375,27 @@ describe("Delegated mobile client", () => {
     redeem.mockResolvedValueOnce({ ...actor, subject: "someone-else" });
     expect((await request("/token", input)).status).toBe(409);
     expect(await h.db.select().from(schema.user)).toHaveLength(1);
+  });
+
+  it("localizes consent, permissions and both decisions by weighted language preference", async () => {
+    const { mobile } = await import("./mobile");
+    const login = await signedIn();
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    for (const [languages, lang, allow, cancel, duration] of [
+      ["de-DE", "en", "Connect", "Cancel", "seven days"],
+      ["IT-it", "it", "Collega", "Annulla", "sette giorni"],
+      ["it;q=0,es;q=0.4,fr-CA;q=0.8", "fr", "Connecter", "Annuler", "sept jours"],
+      ["es-MX, en;q=0.9", "es", "Conectar", "Cancelar", "siete días"],
+    ] as const) {
+      const consent = await mobile(new Request(authorize, { headers: { cookie, "accept-language": languages } }));
+      expect(consent.headers.get("content-language")).toBe(lang);
+      const html = await consent.text();
+      expect(html).toContain(`<html lang="${lang}">`);
+      expect(html).toContain("A &amp; B");
+      expect(html).toContain(duration);
+      expect(html).toContain(`value="allow">${allow}</button>`);
+      expect(html).toContain(`value="deny">${cancel}</button>`);
+    }
   });
 
   it("requires consent, exact redirect and S256, consumes a code once and revokes bearer access", async () => {

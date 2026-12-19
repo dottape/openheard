@@ -5,6 +5,7 @@ import { profile } from "@openheard/db/community";
 import { env } from "@openheard/env/server";
 import { z } from "zod";
 import { beginMobileConsent, boundedRequest, digest, secret } from "./mobile";
+import { isConsentLanguage } from "./mobile-consent";
 
 const flow = "__Host-community-login";
 const key = /^[A-Za-z0-9_-]{43}$/;
@@ -61,7 +62,9 @@ async function handle(request: Request) {
   if (form instanceof Response) return form;
   const data = new URLSearchParams(await form.text());
   const code = data.get("code");
-  if (data.size !== 2 || data.get("state") !== state || !code || !key.test(code)) return fail(400);
+  const language = data.get("lang") ?? undefined;
+  if (language !== undefined && !isConsentLanguage(language)) return fail(400);
+  if (data.size !== (language ? 3 : 2) || data.get("state") !== state || !code || !key.test(code)) return fail(400);
   const service = (env as unknown as { COMMUNITY_IDENTITY: Issuer }).COMMUNITY_IDENTITY;
   const verified = proof.safeParse(await service.hostedRedeem({ code, verifier }));
   if (!verified.success) return fail(401);
@@ -72,7 +75,7 @@ async function handle(request: Request) {
   if (target.pathname === "/api/mobile/v1/authorize") {
     const db = createDb();
     if (!await verifiedMember(db, id, email, alias)) return fail(409);
-    return redirect(target.href, [clear, await beginMobileConsent(db, target, id)]);
+    return redirect(target.href, [clear, await beginMobileConsent(db, target, id, language)]);
   }
   const headers = new Headers({ origin: url.origin, "content-type": "application/json" });
   const ip = request.headers.get("cf-connecting-ip");
