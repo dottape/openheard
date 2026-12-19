@@ -21,8 +21,8 @@ validate(profile);
 const authBindings = {};
 if (profile.authProviders.includes("community")) {
   authBindings.COMMUNITY_IDENTITY = {type:"worker", worker:resource("IDENTITY")};
-  if (process.env.OPENHEARD_MOBILE_CLIENTS && process.env.OPENHEARD_MOBILE_ENTRYPOINT) {
-    authBindings.MOBILE_IDENTITY = {type:"worker", worker:resource("IDENTITY"), entrypoint:resource("MOBILE_ENTRYPOINT")};
+  if (process.env.OPENHEARD_MOBILE_CLIENTS && process.env.OPENHEARD_MOBILE_IDENTITY) {
+    authBindings.MOBILE_IDENTITY = {type:"worker", worker:resource("MOBILE_IDENTITY")};
   }
 }
 if (profile.authProviders.some(key => key === "password" || key === "magic-link")) {
