@@ -2,8 +2,10 @@
 // opt-in. The link itself is the proof, so none of them needs a sign-in.
 // Plain Web Crypto, safe in the Worker, in node and in tests.
 
+import type { ProductChoice } from "./products";
+
 export type EmailTokenKind = "status" | "changelog" | "confirm";
-export type EmailToken = { k: EmailTokenKind; w: string; e: string; x?: number };
+export type EmailToken = { k: EmailTokenKind; w: string; e: string; x?: number; product?: ProductChoice; nonce?: string };
 
 // Confirm links go stale; unsubscribe links work for as long as the email is
 // in someone's inbox.
@@ -53,4 +55,22 @@ export async function verifyEmailToken(raw: string, secret: string, now = Date.n
   } catch {
     return null;
   }
+}
+
+const UNSUB_LABEL: Record<Exclude<EmailTokenKind, "confirm">, string> = {
+  status: "Stop emails about posts you follow",
+  changelog: "Stop changelog emails",
+};
+
+export async function unsubLinks(origin: string, workspaceId: string, email: string, kinds: Exclude<EmailTokenKind, "confirm">[], key: string) {
+  const unsubs: {label: string; url: string}[] = [];
+  let header: Record<string, string> | undefined;
+  for (const k of kinds) {
+    const t = await signEmailToken({ k, w: workspaceId, e: email }, key);
+    unsubs.push({ url: `${origin}/unsubscribe?t=${t}`, label: UNSUB_LABEL[k] });
+    // The inbox's own unsubscribe button: one POST, no page, no sign-in.
+    // The last kind wins, so a changelog email's button stops changelog mail.
+    header = { "List-Unsubscribe": `<${origin}/api/unsubscribe?t=${t}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+  }
+  return { unsubs, headers: header };
 }

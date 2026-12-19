@@ -37,8 +37,11 @@ function RoadmapPage() {
   return (
     <SkeletonSwap ready={ready} skeleton={<RoadmapSkeleton />}>
     <div className="mx-auto flex w-full max-w-[1072px] flex-1 flex-col gap-6 px-4 pt-7 pb-6 md:px-8 md:pt-10">
+      {search.board && boardName(search.board) && (
+        <h1 className="text-xl font-semibold">{boardName(search.board)} · Roadmap</h1>
+      )}
       {root.boards.length > 1 ? (
-        <div className="flex items-center gap-[18px] text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-[18px] gap-y-3 text-[13px]">
           <button type="button" onClick={() => navigate({ search: { board: undefined } })} className={cn(!search.board ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}>
             All boards
           </button>
@@ -46,6 +49,7 @@ function RoadmapPage() {
             <button
               key={b.id}
               type="button"
+              aria-pressed={search.board === b.id}
               onClick={() => navigate({ search: { board: b.id } })}
               className={cn(search.board === b.id ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground")}
             >
@@ -58,7 +62,7 @@ function RoadmapPage() {
       {posts.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           Nothing planned yet.{" "}
-          <Link to="/" className="text-link hover:underline">
+          <Link to="/" search={{board:search.board}} className="text-link hover:underline">
             Post an idea and vote
           </Link>{" "}
           on the ones you want.
@@ -78,22 +82,17 @@ function RoadmapPage() {
               </header>
               {items.length === 0 ? <p className="px-1 py-4 text-xs text-faint">Nothing here yet</p> : null}
               {items.map((p) => (
-                <Link
-                  key={p.id}
-                  to="/p/$id"
-                  params={{ id: String(p.id) }}
-                  className="group/card flex items-start gap-3 py-3"
-                >
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div key={p.id} className="group/card flex items-start gap-3 py-3">
+                  <Link to="/p/$id" params={{ id: String(p.id) }} className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <span className="text-[13px]/5 font-semibold text-foreground/90 group-hover/card:text-foreground">{p.title}</span>
                     <span className="text-[12px] text-faint">
                       {boardName(p.boardId)}
                       {p.eta ? <span className="tabular-nums"> · {p.eta}</span> : null}
                     </span>
                     {meta.kind === "progress" ? <Ticks value={progressFor(p.statusChangedAt)} color={meta.color} /> : null}
-                  </div>
-<VoteButton postId={p.id} count={p.voteCount} voted={p.voted} signedIn={!!root.user} size="sm" />
-                </Link>
+                  </Link>
+                  <VoteButton postId={p.id} count={p.voteCount} voted={p.voted} downvoteCount={p.downvoteCount} downvoted={p.downvoted} signedIn={!!root.user} size="sm" />
+                </div>
               ))}
             </section>
           );

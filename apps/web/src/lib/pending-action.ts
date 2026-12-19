@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export type PendingAction =
-  | { type: "vote"; postId: number }
+  | { type: "vote"; postId: number; direction: "up" | "down" }
   | { type: "compose" }
   | { type: "comment"; postId: number; body: string }
   | { type: "create-workspace"; name: string; slug: string; whoCanPost: "anyone" | "members" };

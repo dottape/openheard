@@ -1,3 +1,4 @@
+import { profile } from "../community";
 import { relations, sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
@@ -179,6 +180,20 @@ export const vote = sqliteTable(
   (t) => [primaryKey({ columns: [t.postId, t.userId] }), index("vote_user_idx").on(t.userId)],
 );
 
+export const downvote = sqliteTable(
+  "downvote",
+  {
+    postId: integer("post_id")
+      .notNull()
+      .references(() => post.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).default(now).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.userId] }), index("downvote_user_idx").on(t.userId)],
+);
+
 export const anonymousVote = sqliteTable(
   "anonymous_vote",
   {
@@ -311,8 +326,22 @@ export const changelogSubscriber = sqliteTable(
       .notNull()
       .references(() => workspace.id, { onDelete: "cascade" }),
     email: text("email").notNull(),
+    product: text("product", { enum: [profile.primary.id, profile.secondary.id, "both"] }).notNull().default("both"),
+    pendingNonce: text("pending_nonce"),
     confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).default(now).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.email] })],
+);
+
+// Voting and commenting alone do not authorize mail.
+export const statusSubscription = sqliteTable(
+  "status_subscription",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.email] })],
 );

@@ -1,4 +1,4 @@
-import { activity, attachment, board, changelogPost, comment, post, postTag, tag, vote } from "@openheard/db";
+import { activity, attachment, board, changelogPost, comment, downvote, post, postTag, tag, vote } from "@openheard/db";
 import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 
 import { claimQuery, reserveAttachments } from "@/lib/attachment-db";
@@ -110,18 +110,18 @@ export async function mergePosts(ctx: OpCtx, from: number, into: number) {
   const target = await ownPost(ctx, into);
   if (source.mergedIntoId === into) return { into, alreadyMerged: true, votesAdded: 0 };
   if (target.mergedIntoId) throw new OpError(`Post ${into} was itself merged into ${target.mergedIntoId}; merge into that one`);
-  const fromVotes = await db.select({ userId: vote.userId }).from(vote).where(eq(vote.postId, from));
-  const intoVotes = new Set((await db.select({ userId: vote.userId }).from(vote).where(eq(vote.postId, into))).map((v) => v.userId));
-  const moved = fromVotes.filter((v) => !intoVotes.has(v.userId));
-  // One statement copies the votes, so a popular post does not run into the
-  // limit on bound values a multi-row insert would hit.
-  if (moved.length) {
-    const alreadyVoted = db.select({ userId: vote.userId }).from(vote).where(eq(vote.postId, into));
-    await db
-      .insert(vote)
-      .select(db.select({ postId: sql`${into}`.as("post_id"), userId: vote.userId, createdAt: vote.createdAt }).from(vote).where(and(eq(vote.postId, from), notInArray(vote.userId, alreadyVoted))))
-      .onConflictDoNothing();
+  // The target wins if the same person voted on both posts, even when the
+  // two votes point in different directions. Copy only missing choices.
+  function copyVotes(source: typeof vote | typeof downvote) {
+    const alreadyUp = db.select({ id: vote.userId }).from(vote).where(eq(vote.postId, into));
+    const alreadyDown = db.select({ id: downvote.userId }).from(downvote).where(eq(downvote.postId, into));
+    return db.insert(source).select(
+      db.select({ postId: sql`${into}`.as("post_id"), userId: source.userId, createdAt: source.createdAt })
+        .from(source)
+        .where(and(eq(source.postId, from), notInArray(source.userId, alreadyUp), notInArray(source.userId, alreadyDown))),
+    ).onConflictDoNothing().returning({ postId: source.postId });
   }
+  const [moved] = await db.batch([copyVotes(vote), copyVotes(downvote)]);
   await db.update(comment).set({ postId: into }).where(eq(comment.postId, from));
   const [{ c }] = await db.select({ c: sql<number>`count(*)` }).from(comment).where(and(eq(comment.postId, into), eq(comment.internal, false)));
   await db.update(post).set({ voteCount: sql`${post.voteCount} + ${moved.length}`, commentCount: c }).where(eq(post.id, into));
@@ -198,22 +198,55 @@ export async function deletePost(ctx: OpCtx, postId: number) {
   return { deleted: postId };
 }
 
-// A vote by `userId`. `want` undefined flips it, as the vote button does.
-export async function setVote(ctx: OpCtx, postId: number, userId: string, want?: boolean) {
+// A correlated count and the caller's own choice only. Never return other
+// people's negative votes or identifiers, even on a public post.
+export function downvoteFields(userId?: string) {
+  return {
+    downvoteCount: sql<number>`(SELECT count(*) FROM downvote d WHERE d.post_id = ${post.id})`.as("downvote_count"),
+    downvoted: sql<number>`EXISTS(SELECT 1 FROM downvote d WHERE d.post_id = ${post.id} AND d.user_id = ${userId ?? null})`
+      .as("downvoted"),
+  };
+}
+
+// A vote by the authenticated actor. Explicit upvote requests from the MCP
+// API stay idempotent. Clearing an upvote never removes a downvote.
+export async function setVote(ctx: OpCtx, postId: number, userId: string, want?: boolean, direction: "up" | "down" = "up") {
   const { db } = ctx;
-  await ownPost(ctx, postId);
-  const [existing] = await db.select({ userId: vote.userId }).from(vote).where(and(eq(vote.postId, postId), eq(vote.userId, userId)));
-  const next = want ?? !existing;
-  if (next === !!existing) return { voted: next };
-  if (next) {
-    await db.insert(vote).values({ postId, userId });
-    await db.update(post).set({ voteCount: sql`${post.voteCount} + 1` }).where(eq(post.id, postId));
-  } else {
-    await db.delete(vote).where(and(eq(vote.postId, postId), eq(vote.userId, userId)));
-    await db.update(post).set({ voteCount: sql`max(${post.voteCount} - 1, 0)` }).where(eq(post.id, postId));
-  }
-  void refresh(ctx, [postId]);
-  return { voted: next };
+  if (needActor(ctx, "Voting").id !== userId) throw new OpError("Cannot vote for another user", 403);
+  const target = direction === "up" ? vote : downvote;
+  const opposite = direction === "up" ? downvote : vote;
+  const visible = and(
+    eq(post.workspaceId, ctx.workspace.id), eq(post.id, postId), sql`${post.mergedIntoId} IS NULL`,
+    ctx.workspace.requireApproval ? sql`NOT EXISTS (
+      SELECT 1 FROM status s WHERE s.workspace_id = ${post.workspaceId} AND s.key = ${post.status} AND s.kind = 'review'
+    )` : undefined,
+  );
+  const eligible = db.select({ id: post.id }).from(post).where(visible);
+  const mine = (table: typeof vote | typeof downvote) => and(inArray(table.postId, eligible), eq(table.userId, userId));
+  const [current] = await db.select({ id: target.postId }).from(target).where(mine(target));
+  const next = want ?? !current;
+  // D1 executes each batch transactionally. Recheck visibility in the writes,
+  // and count rows instead of applying stale +/- deltas on concurrent clicks.
+  const remove = db.delete(next ? opposite : target).where(mine(next ? opposite : target));
+  const insert = db.insert(target).select(
+    db.select({ postId: post.id, userId: sql`${userId}`.as("user_id"), createdAt: sql`${Date.now()}`.as("created_at") })
+      .from(post).where(visible),
+  ).onConflictDoNothing();
+  const recount = db.update(post).set({
+    voteCount: sql`(SELECT count(*) FROM vote WHERE post_id = ${postId}) +
+                    (SELECT count(*) FROM anonymous_vote WHERE post_id = ${postId})`,
+  }).where(visible);
+  const read = db.select({
+    voteCount: post.voteCount,
+    voted: sql`EXISTS(SELECT 1 FROM vote v WHERE v.post_id = ${post.id} AND v.user_id = ${userId})`.mapWith(Boolean),
+    ...downvoteFields(userId),
+  }).from(post).where(visible);
+  const [state] = next
+    ? (await db.batch([remove, insert, recount, read]))[3]
+    : (await db.batch([remove, recount, read]))[2];
+  if (!state) throw new OpError("Post not available", 404);
+  refresh(ctx, [postId]);
+  return { ...state, downvoted: Boolean(state.downvoted) };
 }
 
 // A comment or internal note by the actor (or no one, for ownerless keys).

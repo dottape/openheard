@@ -54,6 +54,7 @@ export default function UserMenu() {
             <div className="truncate">{user.email}</div>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem render={<Link to="/changelog" hash="updates" />}>Email preferences</DropdownMenuItem>
           {user.role === "admin" ? (
             <DropdownMenuItem render={<Link to="/dashboard/inbox" />}>
               <GearSixIcon className="size-4" /> Dashboard

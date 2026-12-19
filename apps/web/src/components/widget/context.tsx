@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
+import type { widgetText, WidgetLanguage } from "./inline";
 import type { SessionUser } from "@/lib/session";
 
 export type WidgetTab = "feedback" | "roadmap" | "changelog";
@@ -7,6 +8,9 @@ export type SentPost = { id: number; title: string; status: string; pending: boo
 export type FeedbackView = { kind: "list" } | { kind: "post"; id: number } | { kind: "new" } | { kind: "sent"; post: SentPost };
 
 export type WidgetCtx = {
+  inline: boolean;
+  lang: WidgetLanguage;
+  text: ReturnType<typeof widgetText>;
   me: SessionUser | null;
   headers: Record<string, string> | undefined;
   // Runs `then` once the visitor is signed in, asking them first if needed.

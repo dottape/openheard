@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { EmailLinkPage } from "@/components/email-link-page";
@@ -12,7 +12,7 @@ export const Route = createFileRoute("/unsubscribe")({
 
 type Result = Awaited<ReturnType<typeof unsubscribe>>;
 
-const WHAT = { status: "updates on posts you voted on, commented on or wrote", changelog: "changelog emails" } as const;
+const WHAT = { status: "updates on posts you voted on, commented on or wrote", changelog: "release notes for all products" } as const;
 
 // Runs from the browser, not the loader, so a mail scanner that fetches the
 // link without running scripts does not unsubscribe anyone.
@@ -30,7 +30,9 @@ function UnsubscribePage() {
   return (
     <EmailLinkPage
       title="You are unsubscribed"
-      body={`${result.workspaceName} will stop emailing you ${WHAT[result.kind]}. Changed your mind? Turn it back on in your notification settings or the changelog page.`}
-    />
+      body={`${result.workspaceName} will stop emailing you ${WHAT[result.kind]}. Your other email preferences are unchanged.`}
+    >
+      <Link to="/changelog" hash="updates" className="text-sm text-link hover:underline">Manage release emails</Link>
+    </EmailLinkPage>
   );
 }

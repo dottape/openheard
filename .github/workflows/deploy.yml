@@ -5,6 +5,7 @@ on:
 concurrency: deploy-prod
 jobs:
   deploy:
+    if: github.repository == 'Heilonng23/openheard'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 // Who gets a status or changelog email, run against the real schema, plus the
 // signed links inside those emails.
 import { createClient } from "@libsql/client";
@@ -9,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@openheard/env/server", () => ({ env: {} }));
 
-import { confirmPending, optOut } from "./email-prefs";
+import { confirmPending, optOut, requestPending } from "./email-prefs";
+import { confirmSubscriptionEmail } from "./notify-email";
 import { signEmailToken, verifyEmailToken } from "./email-token";
 import { MAX_RECIPIENTS_PER_EVENT, buildChangelogEmails, buildStatusEmails, changelogRecipients, deliver, pickRecipients, statusRecipients } from "./notify";
 
@@ -37,6 +39,9 @@ beforeEach(async () => {
   );
   // An imported author or an unconfirmed password sign-up: no proof of the inbox.
   await db.insert(schema.user).values({ id: "unverified", name: "unverified", email: "unverified@acme.test", emailVerified: false });
+  await db.insert(schema.statusSubscription).values(
+    ["admin", "author", "voter", "commenter", "both", "quiet", "unverified"].map((id) => ({ workspaceId: "acme", email: `${id}@acme.test` })),
+  );
   await db.insert(schema.board).values({ id: "b", workspaceId: "acme", name: "Ideas" });
   await db.insert(schema.post).values([
     { id: 1, workspaceId: "acme", boardId: "b", authorId: "author", title: "Dark mode" },
@@ -92,6 +97,11 @@ describe("pickRecipients", () => {
 });
 
 describe("status change recipients", () => {
+  it("does not turn a vote into an email subscription", async () => {
+    await db.insert(schema.vote).values({ postId: 1, userId: "outsider" });
+    expect(emails(await statusRecipients(db, WS, [1], ADMIN))).not.toContain("outsider@acme.test");
+  });
+
   it("is the author, voters and commenters once each, minus the actor and opt-outs", async () => {
     const out = await statusRecipients(db, WS, [1], ADMIN);
     // both@ voted and commented: one email. admin moved it: none. quiet@
@@ -153,53 +163,55 @@ describe("changelog recipients", () => {
     await db.insert(schema.emailOptout).values({ workspaceId: "acme", email: "left@elsewhere.test", kind: "changelog" });
   });
 
-  it("merges followers of linked posts with confirmed subscribers, one each", async () => {
-    const out = await changelogRecipients(db, WS, [1, 2], ADMIN);
-    expect(emails(out)).toEqual(["author@acme.test", "both@acme.test", "commenter@acme.test", "reader@elsewhere.test", "voter@acme.test"]);
-    expect(out.find((r) => r.email === "voter@acme.test")).toMatchObject({ follows: true, subscribed: true });
-    expect(out.find((r) => r.email === "reader@elsewhere.test")).toMatchObject({ follows: false, subscribed: true });
+  it("selects only confirmed readers of the right product, including both, independently of votes", async () => {
+    await db.insert(schema.changelogSubscriber).values([
+      {workspaceId: "acme", email: "author@acme.test", product: profile.primary.id, confirmedAt: new Date()},
+      {workspaceId: "acme", email: "music@acme.test", product: profile.secondary.id, confirmedAt: new Date()},
+    ]);
+    const shared = ["reader@elsewhere.test", "voter@acme.test"];
+    expect(emails(await changelogRecipients(db, WS, profile.primary.id, ADMIN))).toEqual(["author@acme.test", ...shared]);
+    expect(emails(await changelogRecipients(db, WS, profile.secondary.id, ADMIN))).toEqual(["music@acme.test", ...shared]);
+    expect(emails(await changelogRecipients(db, { ...WS, statusEmails: false }, profile.secondary.id, ADMIN))).toEqual(["music@acme.test", ...shared]);
   });
 
-  it("still reaches subscribers when status emails are off", async () => {
-    const out = await changelogRecipients(db, { ...WS, statusEmails: false }, [1], ADMIN);
-    expect(emails(out)).toEqual(["reader@elsewhere.test", "voter@acme.test"]);
-  });
-
-  it("gives someone who is both a link for each kind", async () => {
-    const out = await buildChangelogEmails({ db, workspace: WS, origin: "https://acme.example.com", actor: ADMIN, entry: { title: "Dark mode", version: "v1.2", body: "It is here." }, posts: [{ id: 1, title: "Dark mode" }], key: KEY });
+  it("uses the release tag for delivery and keeps untagged announcements web-only", async () => {
+    const build = (title: string) => buildChangelogEmails({ db, workspace: WS, origin: "https://acme.example.com", actor: ADMIN,
+      entry: { title, body: profile.secondary.name }, posts: [{ id: 1, title: "Dark mode" }], key: KEY });
+    expect(await build("Other news")).toEqual([]);
+    const out = await build(profile.primary.name + " · Dark mode");
+    expect(out).toHaveLength(2);
     const mail = out.find((m) => m.to === "voter@acme.test")!;
-    expect(mail.html).toContain("Stop emails about posts you follow");
+    expect(mail.html).not.toContain("Stop emails about posts you follow");
     expect(mail.html).toContain("Stop changelog emails");
-    const reader = out.find((m) => m.to === "reader@elsewhere.test")!;
-    expect(reader.html).not.toContain("Stop emails about posts you follow");
-    expect(reader.subject).toBe("Acme shipped: Dark mode");
-  });
-
-  it("points the one-click unsubscribe at the changelog for someone who is both", async () => {
-    const out = await buildChangelogEmails({ db, workspace: WS, origin: "https://acme.example.com", actor: ADMIN, entry: { title: "Dark mode", body: "" }, posts: [{ id: 1, title: "Dark mode" }], key: KEY });
-    const header = out.find((m) => m.to === "voter@acme.test")!.headers!["List-Unsubscribe"];
+    expect(mail.subject).toBe(profile.primary.name + " · Dark mode");
+    const header = mail.headers!["List-Unsubscribe"];
     const token = header.match(/t=([\w.-]+)>/)![1];
     expect(await verifyEmailToken(token, KEY)).toMatchObject({ k: "changelog", e: "voter@acme.test" });
+  });
+
+  it("names the requested products in both versions of the confirmation", () => {
+    const mail = confirmSubscriptionEmail({ workspaceName: "Community", product: "both", confirmUrl: "https://acme.example.com/confirm" });
+    for (const content of [mail.html, mail.text, mail.subject]) expect(content).toContain(`${profile.primary.name} and ${profile.secondary.name}`);
   });
 
   it("caps recipients before any email is built", async () => {
     await db.insert(schema.changelogSubscriber).values(
       Array.from({ length: MAX_RECIPIENTS_PER_EVENT + 50 }, (_, i) => ({ workspaceId: "acme", email: `many${i}@elsewhere.test`, confirmedAt: new Date() })),
     );
-    expect(await changelogRecipients(db, WS, [1], ADMIN)).toHaveLength(MAX_RECIPIENTS_PER_EVENT);
+    expect(await changelogRecipients(db, WS, profile.primary.id, ADMIN)).toHaveLength(MAX_RECIPIENTS_PER_EVENT);
   });
 });
 
 describe("changelog confirm links", () => {
   it("confirm a pending signup once and do nothing after an unsubscribe", async () => {
-    await db.insert(schema.changelogSubscriber).values({ workspaceId: "acme", email: "new@elsewhere.test" });
-    expect(await confirmPending(db, "acme", "new@elsewhere.test")).toBe(true);
-    expect((await changelogRecipients(db, WS, [], ADMIN)).map((r) => r.email)).toContain("new@elsewhere.test");
+    const nonce = await requestPending(db, "acme", "new@elsewhere.test");
+    expect(await confirmPending(db, "acme", "new@elsewhere.test", nonce, "both")).toBe(true);
+    expect((await changelogRecipients(db, WS, profile.secondary.id, ADMIN)).map((r) => r.email)).toContain("new@elsewhere.test");
 
     await optOut(db, "acme", "new@elsewhere.test", "changelog");
     // Replaying the old link must not put them back on the list.
-    expect(await confirmPending(db, "acme", "new@elsewhere.test")).toBe(false);
-    expect((await changelogRecipients(db, WS, [], ADMIN)).map((r) => r.email)).not.toContain("new@elsewhere.test");
+    expect(await confirmPending(db, "acme", "new@elsewhere.test", nonce, "both")).toBe(false);
+    expect((await changelogRecipients(db, WS, profile.secondary.id, ADMIN)).map((r) => r.email)).not.toContain("new@elsewhere.test");
   });
 });
 
@@ -229,7 +241,7 @@ describe("email tokens", () => {
 });
 
 describe("deliver", () => {
-  const msg = (to: string) => ({ to, subject: "s", html: "h", text: "t" });
+  const msg = (to: string) => ({ to, product: profile.primary.id, subject: "s", html: "h", text: "t" });
 
   it("retries a rate limit, stops at the daily cap and never throws", async () => {
     vi.useFakeTimers();

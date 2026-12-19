@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 import { useLoaderData } from "@tanstack/react-router";
 
 import { Kbd } from "./bits";
@@ -27,6 +28,9 @@ export default function Footer() {
           </a>
         </span>
       ) : null}
+      <a href={profile.statsUrl} className="text-faint hover:text-muted-foreground">
+        Open Analytics
+      </a>
       <a href={links.source} className="text-faint hover:text-muted-foreground">
         Source
       </a>
@@ -34,7 +38,7 @@ export default function Footer() {
         Privacy
       </a>
       <a href={links.terms} className="text-faint hover:text-muted-foreground">
-        Terms
+        Governance
       </a>
     </footer>
   );

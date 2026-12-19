@@ -1,0 +1,98 @@
+import { profile } from "@openheard/db/community";
+import type { Db } from "@openheard/db";
+import { user } from "@openheard/db/schema/auth";
+import { membership } from "@openheard/db/schema/feedback";
+import type { BetterAuthPlugin } from "better-auth";
+import { createAuthEndpoint } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+
+export type IdentityService = { fetch(request: Request): Promise<Response> };
+const issuer = profile.identityOrigin;
+// A custom identity endpoint must never replace the administrator password route.
+if (!/^\/sign-in\/[a-z0-9-]+$/.test(profile.signInPath) || ["/sign-in/email", "/sign-in/social", "/sign-in/magic-link"].includes(profile.signInPath)) {
+  throw new Error("Invalid community sign-in path");
+}
+
+const email = z.string().trim().toLowerCase().max(254).email();
+const challenge = z.object({ email }).strict();
+const confirmation = z.object({
+  email,
+  alias: z.string().trim().regex(/^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,31}$/u),
+  code: z.string().regex(/^\d{6}$/),
+}).strict();
+const identityResponse = z.object({ user: z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), alias: z.string().min(1).max(128) }) });
+
+// Only call the trusted Worker binding. Never copy a browser session into the
+// issuer, or send an issuer cookie back to the browser. The temporary issuer
+// session identifies the subject, not the email address or any supplied role.
+async function exchange(service: IdentityService, request: Request, body: z.infer<typeof confirmation> | z.infer<typeof challenge>) {
+  async function call(action: "code" | "verify" | "thread" | "logout", cookie?: string) {
+    const headers = new Headers({ origin: issuer, "content-type": "application/json" });
+    if (cookie) headers.set("cookie", cookie);
+    const ip = request.headers.get("cf-connecting-ip");
+    if (ip) headers.set("cf-connecting-ip", ip);
+    return service.fetch(new Request(issuer + "/api/community/" + action + profile.identityQuery, {
+      method: action === "thread" ? "GET" : "POST", headers, redirect: "manual",
+      body: action === "thread" ? undefined : JSON.stringify(action === "logout" ? {} : body),
+    }));
+  }
+  const verify = "code" in body;
+  const response = await call(verify ? "verify" : "code");
+  if (!response.ok) return new Response(null, { status: response.status === 429 ? 429 : response.status >= 500 ? 503 : 400 });
+  if (!verify) return Response.json({ ok: true });
+  const cookie = response.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  if (!cookie) return new Response(null, { status: 401 });
+  try {
+    const thread = await call("thread", cookie);
+    if (!thread.ok) return new Response(null, { status: 503 });
+    return identityResponse.parse(await thread.json()).user;
+  } finally {
+    const logout = await call("logout", cookie);
+    if (!logout.ok) throw new Error("Identity logout failed");
+  }
+}
+
+export function communityIdentity(db: Db, service?: IdentityService) {
+  return {
+    id: profile.identityId,
+    endpoints: {
+      signInCommunity: createAuthEndpoint(profile.signInPath, {
+        method: "POST", requireRequest: true, body: z.union([challenge, confirmation]),
+      }, async (ctx) => {
+        if (!service) return new Response(null, { status: 503 });
+        let subject;
+        try {
+          subject = await exchange(service, ctx.request, ctx.body);
+        } catch {
+          return new Response(null, { status: 503 });
+        }
+        if (subject instanceof Response) return subject;
+        const { id, alias } = subject;
+        const email = ctx.body.email;
+        // Never join an account by matching its email. A conflict with an
+        // existing subject or mailbox requires an operator to investigate.
+        await db.insert(user).values({ id, email, name: alias, emailVerified: true, role: "member" }).onConflictDoNothing();
+        const [account] = await db.select().from(user).where(eq(user.id, id)).limit(1);
+        if (!account || account.email !== email) return new Response(null, { status: 409 });
+        if (!account.emailVerified) {
+          await db.update(user).set({ emailVerified: true }).where(eq(user.id, id));
+          account.emailVerified = true;
+        }
+        await db.insert(membership).values({ workspaceId: "default", userId: id, role: "member" }).onConflictDoNothing();
+        const session = await ctx.context.internalAdapter.createSession(id);
+        await setSessionCookie(ctx, { session, user: account });
+        return ctx.json({ ok: true });
+      }),
+    },
+  } satisfies BetterAuthPlugin;
+}
+
+export function permittedAuthRoute(request: Request, origin: string): boolean {
+  const url = new URL(request.url);
+  if (url.origin !== origin) return false;
+  if (request.method === "GET") return url.pathname === "/api/auth/get-session";
+  if (request.method !== "POST" || request.headers.get("origin") !== origin) return false;
+  return ["/api/auth" + profile.signInPath, "/api/auth/sign-in/email", "/api/auth/sign-out"].includes(url.pathname);
+}

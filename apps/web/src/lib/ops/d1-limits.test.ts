@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 // Writes that must fit D1: at most 100 bound values per statement, and a
 // changelog publish that lands whole or not at all. Runs the real migrations
 // on a client that refuses any statement D1 would refuse.
@@ -11,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@openheard/env/server", () => ({ env: { BETTER_AUTH_SECRET: "test-secret-not-a-real-one-32chars", ROOT_DOMAIN: "localhost" } }));
 vi.mock("@openheard/db", async () => ({ ...(await import("@openheard/db/schema/index")), createDb: () => db }));
-vi.mock("@/lib/email", () => ({ sendInviteEmail: vi.fn(async () => undefined), sendEmail: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/email", () => ({ sendUpdate: vi.fn(async () => ({ ok: true })), sendInviteEmail: vi.fn(async () => undefined), sendEmail: vi.fn(async () => ({ ok: true })) }));
 const background = vi.hoisted(() => vi.fn(async (_name: string, _fn: () => Promise<void>) => undefined));
 vi.mock("@/lib/notify", async (orig) => ({ ...(await orig<object>()), inBackground: background }));
 
@@ -60,8 +61,15 @@ beforeEach(async () => {
 });
 
 describe("publishing a changelog", () => {
+  it("keeps untagged releases and edits to published entries out of the email queue", async () => {
+    const first = await saveChangelog(ctx(), { title: "General news", publish: true });
+    expect(first.announced).toBe(false);
+    const edit = await saveChangelog(ctx(), { id: first.id, title: profile.secondary.name + " · Later edit", publish: true });
+    expect(edit.announced).toBe(false);
+  });
+
   it("ships 50 linked posts with a timeline row each and one announcement", async () => {
-    const r = await saveChangelog(ctx(), { title: "Big release", postIds: ids(50), publish: true });
+    const r = await saveChangelog(ctx(), { title: profile.primary.name + " · Big release", postIds: ids(50), publish: true });
     expect(r.shipped.sort()).toEqual(ids(50));
     expect(r.announced).toBe(true);
     const posts = await db.select().from(schema.post);
@@ -113,5 +121,60 @@ describe("GET /api/v1/posts/:id", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { attachments: { url: string }[] };
     expect(body.attachments[0]!.url).toMatch(/^http:\/\/beta\.localhost:3000\//);
+  });
+});
+
+describe("signed-in votes", () => {
+  it("switches direction, clears and preserves the user's private selection", async () => {
+    const { setVote, downvoteFields } = await import("./posts");
+    const up = { voted: true, downvoted: false, voteCount: 1, downvoteCount: 0 };
+    const down = { voted: false, downvoted: true, voteCount: 0, downvoteCount: 1 };
+    const none = { voted: false, downvoted: false, voteCount: 0, downvoteCount: 0 };
+    expect(await setVote(ctx(), 100, ann.id)).toEqual(up);
+    expect(await setVote(ctx(), 100, ann.id, true)).toEqual(up);
+    expect(await setVote(ctx(), 100, ann.id, undefined, "down")).toEqual(down);
+    expect(await setVote(ctx(), 100, ann.id, false)).toEqual(down);
+    for (const id of [ann.id, "someone-else", undefined]) {
+      const row = await db.query.post.findFirst({
+        where: eq(schema.post.id, 100), columns: { id: true }, extras: downvoteFields(id),
+      });
+      expect(row).toEqual({ id: 100, downvoteCount: 1, downvoted: Number(id === ann.id) });
+    }
+    expect(await setVote(ctx(), 100, ann.id, undefined, "down")).toEqual(none);
+    expect(await setVote(ctx(), 100, ann.id, undefined, "down")).toEqual(down);
+    expect(await setVote(ctx(), 100, ann.id)).toEqual(up);
+    expect(await setVote(ctx(), 100, ann.id)).toEqual(none);
+  });
+
+  it("rejects foreign, hidden or merged posts and unauthenticated or mismatched actors", async () => {
+    const { setVote } = await import("./posts");
+    const context = ctx();
+    context.workspace.requireApproval = true;
+    await db.update(schema.post).set({ status: "review" }).where(eq(schema.post.id, 100));
+    await db.update(schema.post).set({ mergedIntoId: 102 }).where(eq(schema.post.id, 101));
+    for (const direction of ["up", "down"] as const) {
+      for (const id of [100, 101]) await expect(setVote(context, id, ann.id, undefined, direction)).rejects.toMatchObject({ status: 404 });
+      await expect(setVote(ctx("beta"), 102, ann.id, undefined, direction)).rejects.toMatchObject({ status: 404 });
+      await expect(setVote({ ...ctx(), actor: null }, 102, ann.id, undefined, direction)).rejects.toMatchObject({ status: 403 });
+      await expect(setVote(ctx(), 102, "other", undefined, direction)).rejects.toMatchObject({ status: 403 });
+    }
+    expect(await db.select().from(schema.vote)).toHaveLength(0);
+    expect(await db.select().from(schema.downvote)).toHaveLength(0);
+  });
+
+  it("rolls back a failed switch and respects the merge target's choice", async () => {
+    const { setVote } = await import("./posts");
+    await setVote(ctx(), 100, ann.id);
+    await client.execute("CREATE TRIGGER blocked BEFORE INSERT ON downvote BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+    await expect(setVote(ctx(), 100, ann.id, undefined, "down")).rejects.toThrow();
+    await client.execute("DROP TRIGGER blocked");
+    expect(await db.select().from(schema.vote)).toHaveLength(1);
+    await setVote(ctx(), 101, ann.id, true, "down");
+    await mergePosts(ctx(), 100, 101);
+    await mergePosts(ctx(), 101, 102);
+    for (const id of [101, 102]) {
+      expect(await db.select().from(schema.vote).where(eq(schema.vote.postId, id))).toHaveLength(0);
+      expect(await db.select().from(schema.downvote).where(eq(schema.downvote.postId, id))).toHaveLength(1);
+    }
   });
 });

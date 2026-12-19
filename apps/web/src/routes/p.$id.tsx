@@ -1,3 +1,4 @@
+import { isRfcThread, RfcBody } from "@/components/rfc-body";
 import { ArrowLeftIcon, ArrowsMergeIcon, PaperclipIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, notFound, useLoaderData, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
@@ -25,7 +26,7 @@ export const Route = createFileRoute("/p/$id")({
     if (!Number.isInteger(id)) throw notFound();
     const post = await getPost({ data: { id } });
     if (!post) throw notFound();
-    return post;
+    return { ...post, renderedAt: Date.now() };
   },
   head: ({ loaderData }) => ({
     meta: [
@@ -142,13 +143,13 @@ function PostPage() {
         Post idea
       </Button>
       <section>
-        <RailLabel>Voters</RailLabel>
+        <RailLabel>Upvotes</RailLabel>
         <div className="flex items-center px-2.5">
           {p.votes.map((v, i) => (
             <Avatar key={v.user.id} name={v.user.name} image={v.user.image} size={26} className={cn("ring-2 ring-background", i > 0 && "-ml-1.5")} />
           ))}
           {p.voteCount > p.votes.length ? <span className="ml-2.5 text-xs text-muted-foreground">+{p.voteCount - p.votes.length}</span> : null}
-          {p.voteCount === 0 ? <span className="text-xs text-faint">No votes yet</span> : null}
+          {p.voteCount === 0 ? <span className="text-xs text-faint">No upvotes yet</span> : null}
         </div>
       </section>
       <section>
@@ -158,7 +159,7 @@ function PostPage() {
             ["Status", current.label],
             ["Board", p.board.name],
             ["Created", fullDate(p.createdAt)],
-            ["Updated", since(p.updatedAt)],
+            ["Updated", since(p.updatedAt, p.renderedAt)],
           ].map(([k, v]) => (
             <div key={k} className="flex items-center justify-between px-2.5 py-1.5 text-[13px]">
               <dt className="text-faint">{k}</dt>
@@ -237,14 +238,16 @@ function PostPage() {
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
               <Avatar name={p.author?.name ?? "?"} image={p.author?.image} size={18} />
               {p.author?.name ?? "someone"}
-              <span className="text-faint">· {since(p.createdAt)}</span>
+              <span className="text-faint">· {since(p.createdAt, p.renderedAt)}</span>
             </span>
           </div>
         </div>
-        <VoteButton postId={p.id} count={p.voteCount} voted={p.voted} signedIn={!!root.user} anonymousVoting={root.workspace?.anonymousVoting} size="lg" />
+        <VoteButton postId={p.id} count={p.voteCount} voted={p.voted} downvoteCount={p.downvoteCount} downvoted={p.downvoted} signedIn={!!root.user} anonymousVoting={root.workspace?.anonymousVoting} size="lg" />
       </div>
 
-      {p.body ? <div className="max-w-[640px] whitespace-pre-wrap text-[14px] leading-[1.65] text-muted-foreground">{p.body}</div> : null}
+      {isRfcThread(p) ? <RfcBody post={p} /> : p.body ? (
+        <div className="max-w-[640px] whitespace-pre-wrap text-[14px] leading-[1.65] text-muted-foreground">{p.body}</div>
+      ) : null}
       <AttachmentGallery items={p.attachments} className="max-w-[640px]" />
 
       {stepIndex >= 0 ? (
@@ -317,7 +320,7 @@ function PostPage() {
                   <div className="flex flex-wrap items-center gap-2 text-[13px]">
                     <span className="font-semibold">{item.author?.name ?? "someone"}</span>
                     {team ? <TeamBadge /> : null}
-                    <span className="text-xs text-faint">{ago(item.at)}</span>
+                    <span className="text-xs text-faint">{ago(item.at, p.renderedAt)}</span>
                   </div>
                   {item.kind === "comment" ? (
                     <>

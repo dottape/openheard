@@ -8,7 +8,7 @@ import { DEMO_ADMIN_ID, assertNotDemo, assertNotDemoIdentity } from "@/lib/demo"
 import { setPostBoard } from "@/lib/ops/posts";
 import { adminOps } from "@/lib/ops/session";
 import { RESERVED_SLUGS, createWorkspace as createWorkspaceOp, listMembers as listMembersOp, slugify } from "@/lib/ops/workspace";
-import { requireAdmin, requireUser, sessionMiddleware } from "@/lib/session";
+import { requireAdmin, requireUser, rootDomain, sessionMiddleware } from "@/lib/session";
 
 const DAY = 86_400_000;
 
@@ -199,6 +199,7 @@ export const createWorkspace = createServerFn({ method: "POST" })
     // The workspace guard is not enough on its own: the demo cookie also
     // reaches the apex host, where the workspace resolves to default.
     assertNotDemoIdentity(u);
+    if (!(await rootDomain())) throw new Error("This site has a single workspace");
     return createWorkspaceOp(createDb(), u, data);
   });
 

@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 import { Button } from "@openheard/ui/components/button";
 import { ArrowLeftIcon, ArrowSquareOutIcon, CheckCircleIcon, CircleDashedIcon, ImageIcon, PlusIcon, TrashIcon, XIcon } from "@phosphor-icons/react";
 import { createFileRoute, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
@@ -182,6 +183,7 @@ function Editor({ entry, onClose }: { entry: Entry | null; onClose: () => void }
                 <ImageIcon className="size-3.5" /> Add cover
               </button>
             </div>
+            <p className="text-[13px] text-muted-foreground">Start the title with “{profile.primary.name} · ” or “{profile.secondary.name} · ” to email subscribers who chose that product.</p>
             <input
               autoFocus={!entry}
               value={title}
@@ -255,7 +257,7 @@ function Editor({ entry, onClose }: { entry: Entry | null; onClose: () => void }
                   </button>
                 )}
               </div>
-              <p className="text-[12px] text-faint">Publishing moves linked posts to Shipped and, once email is on, tells their voters.</p>
+              <p className="text-[12px] text-faint">Publishing moves linked posts to Shipped. Voting does not subscribe anyone to release notes.</p>
             </div>
           </div>
         </div>

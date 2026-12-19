@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 import { createDb } from "@openheard/db";
 import * as schema from "@openheard/db/schema/auth";
 import { DEFAULT_STATUSES, membership, status, workspace } from "@openheard/db/schema/feedback";
@@ -9,6 +10,7 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { eq } from "drizzle-orm";
 
 import { accessConfigFrom, cloudflareAccess } from "./cloudflare-access";
+import { communityIdentity, type IdentityService } from "./identity";
 import { createKvSecondaryStorage, type KV } from "./kv-secondary-storage";
 
 // Self-hosters send from their own Email Sending domain via EMAIL_FROM / EMAIL_FROM_NAME.
@@ -23,10 +25,7 @@ async function authSendEmail(to: string, subject: string, html: string, text: st
   try {
     if ((env as any).EMAIL) {
       const replyTo = (env as unknown as { EMAIL_REPLY_TO?: string }).EMAIL_REPLY_TO;
-      const result = await (env as any).EMAIL.send({ to, from: authFrom(), subject, html, text, ...(replyTo ? { replyTo } : {}) });
-      console.log(`[auth] email sent: ${subject} → ${to}`, result?.messageId ?? "");
-    } else {
-      console.log(`[auth] ${subject} → ${to}\n  ${text.replace(/\n/g, "\n  ")}`);
+await (env as any).EMAIL.send({ to, from: authFrom(), subject, html, text, ...(replyTo ? { replyTo } : {}) });
     }
   } catch (err: any) {
     console.error("[auth] email send failed:", err.message ?? err);
@@ -37,6 +36,11 @@ async function authSendEmail(to: string, subject: string, html: string, text: st
 // their own name and stay host-only, so entering the demo cannot overwrite a
 // real login that spans the root domain.
 export const DEMO_COOKIE_PREFIX = "openheard-demo";
+
+// Only the isolated local bootstrap may create a password account.
+export function usesCommunityIdentity() {
+  return (env as unknown as { OPENHEARD_LOCAL?: string }).OPENHEARD_LOCAL !== "1" || Boolean((env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY);
+}
 
 export function createAuth(opts?: { demo?: boolean }) {
   const db = createDb();
@@ -51,7 +55,8 @@ export function createAuth(opts?: { demo?: boolean }) {
   const kvStore = (env as unknown as { CACHE?: KV }).CACHE;
 
   // The demo is one shared account; an Access identity never signs into it.
-  const access = opts?.demo ? null : accessConfigFrom(env as unknown as { CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string });
+  const federated = usesCommunityIdentity();
+  const access = opts?.demo || federated ? null : accessConfigFrom(env as unknown as { CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string });
 
   return betterAuth({
     database: drizzleAdapter(db, {
@@ -102,6 +107,7 @@ export function createAuth(opts?: { demo?: boolean }) {
     },
     emailAndPassword: {
       enabled: true,
+      disableSignUp: federated,
       sendResetPassword: async ({ user, url }) => {
         await authSendEmail(
           user.email,
@@ -117,10 +123,21 @@ export function createAuth(opts?: { demo?: boolean }) {
       },
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async (session, ctx) => {
+            if (!federated || ctx?.path === profile.signInPath) return;
+            if (ctx?.path !== "/sign-in/email" || opts?.demo) return false;
+            const [owner] = await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, session.userId)).limit(1);
+            if (owner?.role !== "admin") return false;
+          },
+        },
+      },
       user: {
         create: {
           // Self-host: first account becomes admin. Cloud: always member.
           before: async (u) => {
+            if (federated) return false;
             if (rootDomain) return { data: { ...u, role: "member" } };
             const existing = await db.select({ id: schema.user.id }).from(schema.user).limit(1);
             return { data: { ...u, role: existing.length === 0 ? "admin" : "member" } };
@@ -148,6 +165,7 @@ export function createAuth(opts?: { demo?: boolean }) {
     baseURL: env.BETTER_AUTH_URL || undefined,
     plugins: [
       cloudflareAccess(access),
+      communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY),
       magicLink({
         sendMagicLink: async ({ email, url }, ctx?) => {
           let link = url;

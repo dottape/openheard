@@ -15,7 +15,7 @@ const env = vi.hoisted(() => ({ BETTER_AUTH_SECRET: "test-secret-not-a-real-one-
 vi.mock("@openheard/env/server", () => ({ env }));
 vi.mock("@openheard/db", async () => ({ ...(await import("@openheard/db/schema/index")) }));
 // Invite emails go nowhere in tests.
-vi.mock("@/lib/email", () => ({ sendInviteEmail: vi.fn(async () => undefined), sendEmail: vi.fn(async () => ({ ok: true })) }));
+vi.mock("@/lib/email", () => ({ sendUpdate: vi.fn(async () => ({ ok: true })), sendInviteEmail: vi.fn(async () => undefined), sendEmail: vi.fn(async () => ({ ok: true })) }));
 
 import { apiKeyInput, authenticateApiKey } from "@/lib/api-auth";
 

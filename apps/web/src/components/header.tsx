@@ -17,7 +17,9 @@ const links = [
 
 export default function Header() {
   const data = useLoaderData({ from: "__root__" });
-  const { pathname } = useLocation();
+  const { pathname, searchStr } = useLocation();
+  const selected = new URLSearchParams(searchStr).get("board");
+  const board = data?.boards.find((item) => item.id === selected)?.id;
   const current = pathname.startsWith("/roadmap") ? "/roadmap" : pathname.startsWith("/changelog") ? "/changelog" : pathname.startsWith("/help") ? "/help" : "/";
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileSearch, setMobileSearch] = useState(false);
@@ -52,6 +54,7 @@ export default function Header() {
                     <Link
                       key={to}
                       to={to}
+                      search={board && (to === "/" || to === "/roadmap") ? { board } : undefined}
                       className={cn(
                         "group/nav inline-flex h-8 cursor-pointer items-center gap-[7px] rounded-md px-2.5 text-[13px] font-medium select-none transition-colors duration-150 hover:bg-accent/60",
                         active ? "text-foreground" : "text-faint hover:text-muted-foreground",
@@ -98,6 +101,7 @@ export default function Header() {
                 <Link
                   key={to}
                   to={to}
+                  search={board && (to === "/" || to === "/roadmap") ? { board } : undefined}
                   onClick={() => setMenuOpen(false)}
                   className={cn(
                     "flex h-11 items-center gap-[7px] rounded-md px-2.5 text-[14px] font-medium transition-colors duration-150",

@@ -5,7 +5,8 @@ import { createFileRoute, useLoaderData } from "@tanstack/react-router";
 import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { WidgetContext, toParent, useLoad, type FeedbackView, type WidgetCtx, type WidgetTab } from "@/components/widget/context";
+import { WidgetContext, toParent, useLoad, useWidget, type FeedbackView, type WidgetCtx, type WidgetTab } from "@/components/widget/context";
+import { expandUrl, parseInline, widgetText } from "@/components/widget/inline";
 import { Composer, FeedbackList, PostDetail, Sent } from "@/components/widget/feedback";
 import { parseLook, useWidgetLook, type WidgetLook } from "@/components/widget/look";
 import { ChangelogTab, RoadmapTab } from "@/components/widget/tabs";
@@ -14,7 +15,7 @@ import { disconnectWidget, widgetUser } from "@/functions/widget";
 import type { SessionUser } from "@/lib/session";
 import { MSG, getWidgetToken, newNonce, sessionFromMessage, setWidgetToken, widgetTokenHeaders, type SignInFlow } from "@/lib/widget-auth";
 
-type Search = WidgetLook & { tab?: WidgetTab; seen?: number };
+type Search = WidgetLook & ReturnType<typeof parseInline> & { tab?: WidgetTab; seen?: number };
 
 const TABS: WidgetTab[] = ["feedback", "roadmap", "changelog"];
 
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/widget")({
     tab: TABS.includes(s.tab as WidgetTab) ? (s.tab as WidgetTab) : undefined,
     seen: Number(s.seen) > 0 ? Number(s.seen) : undefined,
     ...parseLook(s),
+    ...parseInline(s),
   }),
   head: ({ matches }) => {
     const root = matches[0]?.loaderData as { workspace?: { name: string } } | undefined;
@@ -44,9 +46,26 @@ function Widget() {
   const root = useLoaderData({ from: "__root__" });
   const search = Route.useSearch();
   const ws = root.workspace;
+  const thread = search.post !== undefined;
+  const content = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLElement>(null);
+
+  // A fixed RFC thread fits its contents. The host caps long discussions.
+  useEffect(() => {
+    const body = content.current;
+    if (!thread || !body) return;
+    const observer = new ResizeObserver(() => {
+      const height = body.offsetHeight + (footer.current?.offsetHeight ?? 0);
+      if (height) toParent({ type: "openheard:height", height });
+    });
+    observer.observe(body);
+    if (footer.current) observer.observe(footer.current);
+    return () => observer.disconnect();
+  }, [thread]);
+  const text = widgetText(search.lang);
   const tabs = useWidgetLook(ws, search);
-  const [tab, setTab] = useState<WidgetTab>(search.tab && tabs.includes(search.tab) ? search.tab : tabs[0]);
-  const [view, setView] = useState<FeedbackView>({ kind: "list" });
+  const [tab, setTab] = useState<WidgetTab>(search.post ? "feedback" : search.tab && tabs.includes(search.tab) ? search.tab : tabs[0]);
+  const [view, setView] = useState<FeedbackView>(search.post ? { kind: "post", id: search.post } : { kind: "list" });
   // A tab switched off while showing falls back to the first one left. A post
   // opened from another tab still shows when the feedback tab is off.
   if (!tabs.includes(tab) && !(tab === "feedback" && view.kind !== "list")) setTab(tabs[0]);
@@ -128,7 +147,7 @@ function Widget() {
         if (then) setTimeout(then, 0);
         return;
       }
-      if (e.source === window.parent && e.data?.type === MSG.open) {
+      if (!thread && e.source === window.parent && e.data?.type === MSG.open) {
         if (tabs.includes(e.data.tab) || e.data.home) {
           setTab(tabs.includes(e.data.tab) ? e.data.tab : tabs[0]);
           setView({ kind: "list" });
@@ -138,7 +157,7 @@ function Widget() {
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [tabs, storeToken]);
+  }, [thread, tabs, storeToken]);
 
   // Noticing a closed popup is the only way to know sign-in was abandoned.
   useEffect(() => {
@@ -163,7 +182,7 @@ function Widget() {
     setAuth(p ? "waiting" : "retry");
   }, []);
 
-  const changelog = useLoad(() => listChangelog({ headers }).then((all) => all.filter((e) => e.publishedAt)), [me?.id]);
+  const changelog = useLoad(async () => thread ? [] : (await listChangelog({ headers })).filter((e) => e.publishedAt), [thread, me?.id]);
   const latest = changelog.data?.[0]?.publishedAt ? new Date(changelog.data[0].publishedAt).getTime() : 0;
   // "New" marks stay put for this visit; the loader clears its badge now.
   // Never opened before: only the last 30 days count as new, as on the launcher.
@@ -179,6 +198,7 @@ function Widget() {
   }, [tab, view]);
 
   const ctx: WidgetCtx = {
+    inline: search.inline, lang: search.lang, text,
     me: me ?? null,
     headers,
     requireSignIn: (then) => {
@@ -209,12 +229,12 @@ function Widget() {
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       if (auth !== "idle") cancelSignIn();
-      else if (tab === "feedback" && view.kind !== "list") setView({ kind: "list" });
+      else if (!thread && tab === "feedback" && view.kind !== "list") setView({ kind: "list" });
       else toParent({ type: MSG.close });
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [auth, tab, view, cancelSignIn]);
+  }, [thread, auth, tab, view, cancelSignIn]);
 
   const viewKey = tab === "feedback" ? `feedback:${view.kind}:${view.kind === "post" ? view.id : ""}` : tab;
   const fade = reduced ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } } : VIEW;
@@ -222,10 +242,12 @@ function Widget() {
   return (
     <WidgetContext.Provider value={ctx}>
       <motion.div
+        lang={search.lang}
+        data-inline-theme={search.inline || undefined}
         animate={entrance}
         className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground"
       >
-        <header className="flex h-14 shrink-0 items-center gap-2.5 pr-3 pl-4">
+        {!thread && <header className="flex h-14 shrink-0 items-center gap-2.5 pr-3 pl-4">
           {ws.logoUrl ? (
             <img src={ws.logoUrl} alt="" className="size-[26px] rounded-lg border object-cover" />
           ) : (
@@ -233,19 +255,19 @@ function Widget() {
               {ws.name.slice(0, 1)}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">{ws.name} feedback</span>
-          <a href="/" target="_blank" rel="noopener" title="Open the full board" aria-label="Open the full board" className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">{ws.name} {text("feedback")}</span>
+          <a href={expandUrl(search.inline, tab, view)} target="_blank" rel="noopener" title={text("expand")} aria-label={text("expand")} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
             <ArrowsOutSimpleIcon className="size-4" />
           </a>
-          {embedded ? (
+          {embedded && !search.inline ? (
             <button type="button" onClick={() => toParent({ type: MSG.close })} aria-label="Close" className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <XIcon className="size-4" />
             </button>
           ) : null}
-        </header>
+        </header>}
 
-        {tabs.length > 1 ? (
-          <nav className="flex h-11 shrink-0 items-stretch border-b px-2 text-[13px]" aria-label="Sections">
+        {thread ? null : tabs.length > 1 ? (
+          <nav className="flex h-11 shrink-0 items-stretch border-b px-2 text-[13px]" aria-label={text("sections")}>
             {tabs.map((t) => (
               <button
                 key={t}
@@ -260,7 +282,7 @@ function Widget() {
                   tab === t ? "text-foreground" : "text-faint hover:text-muted-foreground",
                 )}
               >
-                {t}
+                {text(t)}
                 {t === "changelog" && unseen ? (
                   <>
                     <span aria-hidden className="size-1.5 rounded-full bg-link" />
@@ -275,12 +297,12 @@ function Widget() {
           <div className="shrink-0 border-b" />
         )}
 
-        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin">
+        <div ref={scroller} className={cn("min-h-0 flex-1 overflow-y-auto scrollbar-thin", !thread && "overscroll-contain")}>
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={viewKey} {...fade} className="flex min-h-full flex-col">
+            <motion.div ref={content} key={viewKey} {...fade} className={cn("flex flex-col", !thread && "min-h-full")}>
               {tab === "feedback" ? (
                 view.kind === "post" ? (
-                  <PostDetail id={view.id} />
+                  <PostDetail id={view.id} standalone={thread} />
                 ) : view.kind === "new" ? (
                   <Composer />
                 ) : view.kind === "sent" ? (
@@ -298,7 +320,7 @@ function Widget() {
         </div>
 
         {ws.poweredBy || token ? (
-          <footer className="relative flex h-11 shrink-0 items-center justify-center border-t px-4 text-xs text-faint">
+          <footer ref={footer} className="relative flex h-11 shrink-0 items-center justify-center border-t px-4 text-xs text-faint">
             {ws.poweredBy ? (
               <a href="https://openheard.com" target="_blank" rel="noopener" className="transition-colors hover:text-muted-foreground">
                 Powered by <span className="text-foreground">openheard</span>
@@ -306,7 +328,7 @@ function Widget() {
             ) : null}
             {token && me ? (
               <button type="button" onClick={ctx.signOut} title={`Signed in as ${me.name}`} className="absolute right-4 transition-colors hover:text-foreground">
-                sign out
+                {text("signOut")}
               </button>
             ) : null}
           </footer>
@@ -321,6 +343,7 @@ function Widget() {
 function SignInSheet({ state, wsName, onContinue, onCancel }: { state: "ask" | "waiting" | "retry"; wsName: string; onContinue: () => void; onCancel: () => void }) {
   // A modal sheet: focus moves in, Tab stays inside, and focus goes back to
   // whatever asked for sign-in once it closes.
+  const { text } = useWidget();
   const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -371,23 +394,23 @@ function SignInSheet({ state, wsName, onContinue, onCancel }: { state: "ask" | "
       >
         <div className="flex flex-col gap-1">
           <h2 id="widget-sign-in" className="text-[16px] font-semibold tracking-[-0.02em]">
-            {state === "waiting" ? "Finish in the new window" : `Sign in to ${wsName}`}
+            {state === "waiting" ? text("wait") : `${text("signIn")} ${wsName}`}
           </h2>
           <p className="text-[13px] text-muted-foreground">
             {state === "waiting"
-              ? "Sign in there and this panel picks it up on its own."
+              ? text("finish")
               : state === "retry"
-                ? "Signed in already, or the window was blocked? Continue and it takes a second."
-                : "Vote and post as yourself. Sign-in opens in a small window, so your password never touches this page."}
+                ? text("blocked")
+                : text("auth")}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button arrow full size="lg" variant={state === "waiting" ? "secondary" : "primary"} onClick={onContinue}>
-            {state === "waiting" ? "Open the window again" : "Continue"}
+            {state === "waiting" ? text("reopen") : text("continue")}
           </Button>
         </div>
         <button type="button" onClick={onCancel} className="self-center text-xs text-faint hover:text-foreground">
-          Not now
+          {text("cancel")}
         </button>
       </motion.div>
     </motion.div>

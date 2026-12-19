@@ -1,4 +1,6 @@
-import { createAuth } from "@openheard/auth";
+import { permittedAuthRoute } from "@openheard/auth/identity";
+import { env } from "@openheard/env/server";
+import { createAuth, usesCommunityIdentity } from "@openheard/auth";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { DEMO_WORKSPACE_ID } from "@/lib/demo";
@@ -7,6 +9,7 @@ import { workspaceSlugFromRequest } from "@/lib/session";
 // Sign-out and every other auth call has to use the same cookie namespace the
 // session was issued in, so the host decides it here too.
 const handle = async (request: Request) => {
+  if (usesCommunityIdentity() && !permittedAuthRoute(request, env.BETTER_AUTH_URL)) return new Response(null, { status: 403 });
   const demo = (await workspaceSlugFromRequest(request)) === DEMO_WORKSPACE_ID;
   return createAuth({ demo }).handler(request);
 };

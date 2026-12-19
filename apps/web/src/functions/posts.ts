@@ -11,7 +11,7 @@ import { AttachmentGoneError, claimQuery, reserveAttachments } from "@/lib/attac
 import { MAX_IMAGES, toAttachmentView } from "@/lib/attachments";
 import { notifyIntegrations } from "@/lib/integration-db";
 import { invalidate } from "@/lib/kv-cache";
-import { addComment as addCommentOp, mergePosts as mergePostsOp, setPinned, setPostEta, setPostStatus, setPostTags, setVote, similarPosts } from "@/lib/ops/posts";
+import { addComment as addCommentOp, downvoteFields, mergePosts as mergePostsOp, setPinned, setPostEta, setPostStatus, setPostTags, setVote, similarPosts } from "@/lib/ops/posts";
 import { adminOps } from "@/lib/ops/session";
 import { requireUser, sessionMiddleware, widgetSessionMiddleware } from "@/lib/session";
 
@@ -98,6 +98,7 @@ export const listPosts = createServerFn({ method: "GET" })
           : [desc(post.pinned), desc(trending)];
 
     const rows = await db.query.post.findMany({
+      extras: downvoteFields(context.user?.id),
       where,
       orderBy: order,
       limit: data.limit,
@@ -117,6 +118,8 @@ export const listPosts = createServerFn({ method: "GET" })
         status: r.status,
         pinned: r.pinned,
         voteCount: r.voteCount,
+        downvoteCount: r.downvoteCount,
+        downvoted: Boolean(r.downvoted),
         commentCount: r.commentCount,
         boardId: r.boardId,
         createdAt: r.createdAt,
@@ -134,6 +137,7 @@ export const getPost = createServerFn({ method: "GET" })
   .handler(async ({ data, context }) => {
     const db = createDb();
     const p = await db.query.post.findFirst({
+      extras: downvoteFields(context.user?.id),
       where: and(eq(post.id, data.id), eq(post.workspaceId, context.workspace.id)),
       with: {
         board: true,
@@ -170,6 +174,7 @@ export const getPost = createServerFn({ method: "GET" })
     const mergedFrom = await db.select({ id: post.id, title: post.title, voteCount: post.voteCount }).from(post).where(eq(post.mergedIntoId, p.id));
     return {
       ...p,
+      downvoted: Boolean(p.downvoted),
       tags: p.tags.map((t) => t.tag),
       attachments: p.attachments.map((a) => toAttachmentView(a)),
       voted,
@@ -253,11 +258,11 @@ export const createPost = createServerFn({ method: "POST" })
 
 export const toggleVote = createServerFn({ method: "POST" })
   .middleware([widgetSessionMiddleware])
-  .validator((d: unknown) => z.object({ postId: z.number().int() }).parse(d))
+  .validator((d: unknown) => z.object({ postId: z.number().int(), direction: z.enum(["up", "down"]).optional() }).parse(d))
   .handler(async ({ data, context }) => {
     const u = requireUser(context.user);
     const ctx = { db: createDb(), workspace: context.workspace, actor: u, origin: originFromRequest() };
-    return setVote(ctx, data.postId, u.id);
+    return setVote(ctx, data.postId, u.id, undefined, data.direction);
   });
 
 export const toggleAnonVote = createServerFn({ method: "POST" })
@@ -369,6 +374,7 @@ export const getRoadmap = createServerFn({ method: "GET" })
       ? and(roadmapFilter, sql`${status.kind} != 'review'`)
       : roadmapFilter;
     const rows = await db.query.post.findMany({
+      extras: downvoteFields(context.user?.id),
       where: and(eq(post.workspaceId, context.workspace.id), sql`${post.mergedIntoId} is null`, data.board ? eq(post.boardId, data.board) : undefined, inArray(post.status, db.select({ key: status.key }).from(status).where(statusFilter))),
       orderBy: [desc(post.pinned), desc(post.voteCount)],
       with: {
@@ -377,7 +383,7 @@ export const getRoadmap = createServerFn({ method: "GET" })
       },
       columns: { id: true, title: true, status: true, boardId: true, voteCount: true, commentCount: true, eta: true, statusChangedAt: true },
     });
-    return rows.map((r) => ({ ...r, tags: r.tags.map((t) => t.tag), voted: r.votes.length > 0, votes: undefined }));
+    return rows.map((r) => ({ ...r, downvoted: Boolean(r.downvoted), tags: r.tags.map((t) => t.tag), voted: r.votes.length > 0, votes: undefined }));
   });
 
 export const searchPosts = createServerFn({ method: "GET" })

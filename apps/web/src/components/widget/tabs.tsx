@@ -13,7 +13,7 @@ import { Failed } from "./feedback";
 
 export function RoadmapTab() {
   const root = useLoaderData({ from: "__root__" });
-  const { me, headers, requireSignIn, openPost } = useWidget();
+  const { me, headers, requireSignIn, openPost, text, lang } = useWidget();
   const { data: posts, loading, error, reload } = useLoad(() => getRoadmap({ data: {}, headers }), [me?.id]);
   const columns = roadmapStatuses(root.statuses).filter((s) => s.kind !== "review");
   const boardName = (id: string) => (root.boards.length > 1 ? root.boards.find((b) => b.id === id)?.name ?? "" : "");
@@ -21,7 +21,7 @@ export function RoadmapTab() {
   if (error) return <Failed message={error} retry={reload} />;
   if (loading && !posts) return <ListSkeleton />;
 
-  if (posts && posts.length === 0) return <p className="px-5 py-8 text-center text-xs text-faint">Nothing planned yet. Post an idea and vote on the ones you want.</p>;
+  if (posts && posts.length === 0) return <p className="px-5 py-8 text-center text-xs text-faint">{text("noPlan")}</p>;
 
   return (
     <div className="flex flex-col gap-1 pt-1 pb-3">
@@ -58,6 +58,10 @@ export function RoadmapTab() {
                       postId={p.id}
                       count={p.voteCount}
                       voted={p.voted}
+                      downvoted={Boolean(p.downvoted)}
+                      downvoteCount={p.downvoteCount}
+                      lang={lang}
+                      size="sm"
                       signedIn={!!me}
                       anonymousVoting={root.workspace.anonymousVoting}
                       headers={headers}
@@ -81,14 +85,14 @@ function shortDate(d: Date | string | number) {
 }
 
 export function ChangelogTab({ entries, error, retry, seenAt }: { entries?: ChangelogEntry[]; error?: string; retry: () => void; seenAt: number }) {
-  const { openPost } = useWidget();
+  const { openPost, text } = useWidget();
   if (error) return <Failed message={error} retry={retry} />;
   if (!entries) return <ListSkeleton />;
   if (entries.length === 0) {
     return (
       <div className="flex flex-col items-center gap-2 px-8 py-16 text-center">
-        <p className="text-[14px] font-semibold">Nothing shipped yet</p>
-        <p className="text-[13px] text-muted-foreground">Updates land here when the team releases something.</p>
+        <p className="text-[14px] font-semibold">{text("noChanges")}</p>
+        <p className="text-[13px] text-muted-foreground">{text("updates")}</p>
       </div>
     );
   }

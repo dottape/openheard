@@ -1,17 +1,18 @@
+import { profile } from "@openheard/db/community";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@openheard/ui/components/dialog";
 import { Input } from "@openheard/ui/components/input";
 import { Textarea } from "@openheard/ui/components/textarea";
-import { ArrowRightIcon, RssIcon, TrashIcon } from "@phosphor-icons/react";
+import { RssIcon, TrashIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, useLoaderData, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@openheard/ui/components/button";
 import { SkeletonSwap } from "@/components/interior/skeleton-swap";
+import { ReleaseUpdates } from "@/components/release-updates";
 import { RailLabel, Shell } from "@/components/shell";
 import { ChangelogSkeleton, ErrorState } from "@/components/states";
 import { deleteChangelog, listChangelog, saveChangelog } from "@/functions/changelog";
-import { subscribeChangelog } from "@/functions/notifications";
 import { searchPosts } from "@/functions/posts";
 import { cn } from "@openheard/ui/lib/utils";
 
@@ -60,8 +61,7 @@ function ChangelogPage() {
       {entries.length > 0 ? (
       <section className="flex flex-col gap-2.5 px-2.5">
         <RailLabel>Get updates</RailLabel>
-        <p className="-mt-1 text-[13px] leading-[1.5] text-muted-foreground">One email when something ships. No digest, no marketing.</p>
-        <SubscribeBox />
+        <a href="#updates" className="text-xs text-link hover:underline">Email preferences</a>
         <a href="/changelog.rss" className="inline-flex items-center gap-1.5 text-xs text-faint hover:text-muted-foreground">
           <RssIcon className="size-3.5" /> RSS feed
         </a>
@@ -79,6 +79,8 @@ function ChangelogPage() {
           {published} {published === 1 ? "release" : "releases"}
         </span>
       </div>
+
+      <ReleaseUpdates key={root.user?.id ?? "guest"} signedIn={!!root.user} />
 
       {entries.length === 0 ? (
         <div className="px-6 py-20 text-center">
@@ -142,51 +144,6 @@ function ChangelogPage() {
   );
 }
 
-function SubscribeBox() {
-  const [email, setEmail] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (sent) return <p className="text-[13px] leading-[1.5] text-foreground" aria-live="polite">Check your inbox for a link to confirm.</p>;
-  return (
-    <>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            await subscribeChangelog({ data: { email } });
-            setSent(true);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : "";
-            setError(msg.includes("valid email") ? "Enter a valid email" : msg || "Could not subscribe");
-          } finally {
-            setBusy(false);
-          }
-        }}
-        className="flex h-[34px] items-center gap-1.5 rounded-lg border border-input bg-card pr-1 pl-2.5 focus-within:border-ring/60"
-      >
-        <input
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@company.com"
-          aria-label="Email address"
-          aria-invalid={error ? true : undefined}
-          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
-        />
-        <button type="submit" disabled={busy} className="inline-flex size-[26px] items-center justify-center rounded-md bg-accent text-foreground hover:bg-input disabled:opacity-50" aria-label="Subscribe">
-          <ArrowRightIcon weight="bold" className="size-3" />
-        </button>
-      </form>
-      {error ? <p className="-mt-1 text-xs text-destructive" role="alert">{error}</p> : null}
-    </>
-  );
-}
-
 function EntryDialog({ entry, onClose }: { entry: Entry | null | "new"; onClose: () => void }) {
   const router = useRouter();
   const e = entry === "new" ? null : entry;
@@ -231,7 +188,7 @@ function EntryDialog({ entry, onClose }: { entry: Entry | null | "new"; onClose:
       <DialogContent className="max-w-2xl rounded-xl border-input bg-card">
         <DialogHeader>
           <DialogTitle>{e ? "Edit entry" : "New changelog entry"}</DialogTitle>
-          <DialogDescription>Publishing marks every linked post as shipped and notifies its voters.</DialogDescription>
+          <DialogDescription>Start the title with “{profile.primary.name} · ” or “{profile.secondary.name} · ” to email subscribers who chose that product. Publishing marks linked posts as shipped. Voting does not subscribe anyone to release notes.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-2">
           <Input placeholder="What shipped" value={title} onChange={(ev) => setTitle(ev.target.value)} aria-label="Entry title" className="h-10 text-[14px] font-semibold" />

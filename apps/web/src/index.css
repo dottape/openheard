@@ -53,3 +53,86 @@ header.sticky {
     animation: none !important;
   }
 }
+
+/* Apply the host theme inside the embedded panel only. */
+[data-inline-theme] {
+  --background: #fbfbf8;
+  --foreground: #181a1b;
+  --muted-foreground: #474a48;
+  --faint: #565956;
+  --input: #747773;
+  --border: #d5d7d2;
+  --secondary: #eeefeb;
+  --font-mono: SFMono-Regular, Menlo, Consolas, monospace;
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --primary: var(--foreground);
+  --primary-foreground: var(--background);
+  --secondary-foreground: var(--foreground);
+  --accent: var(--secondary);
+  --muted: var(--secondary);
+  --link-foreground: var(--background);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  overflow-wrap: anywhere;
+  color-scheme: light;
+}
+.dark [data-inline-theme] {
+  --background: #181a1b;
+  --foreground: #f3f3ee;
+  --muted-foreground: #c4c7c3;
+  --faint: #b3b5b2;
+  --input: #b3b5b2;
+  --border: #414443;
+  --secondary: #242625;
+  color-scheme: dark;
+}
+[data-inline-theme] :is(button, input, textarea, [role="dialog"], [role="radio"]) {
+  border-radius: 0;
+}
+[data-inline-theme] [data-slot="button"].bg-white {
+  background: var(--foreground);
+  color: var(--background);
+}
+[data-inline-theme] [data-slot="button"].bg-white:hover { text-decoration: underline; }
+[data-inline-theme] [data-slot="button"].bg-white:focus-visible { outline-color: var(--background); }
+[data-inline-theme] h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.2;
+}
+[data-inline-theme] article :is(p, a),
+[data-inline-theme] section li p {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+[data-inline-theme] :is(nav, footer, [data-slot="button"], [data-direction], section > span) {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+[data-inline-theme] :is([data-slot="button"], [data-direction]) {
+  min-height: 2.75rem;
+  font-size: .875rem;
+  box-shadow: none;
+}
+[data-inline-theme] [data-direction] {
+  min-width: 3rem;
+  border-color: currentColor;
+}
+[data-inline-theme] [data-direction][aria-pressed="false"]:hover {
+  background: var(--secondary);
+  color: var(--foreground);
+}
+[data-inline-theme] :is(button, a, textarea, input):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: -2px;
+}
+[data-inline-theme] footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 2.5rem;
+  gap: .5rem;
+  padding: .5rem 1.25rem;
+}
+[data-inline-theme] footer button { position: static; }

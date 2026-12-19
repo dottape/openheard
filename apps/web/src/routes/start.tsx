@@ -88,8 +88,6 @@ function StartPage() {
   const { user } = Route.useRouteContext();
   const rootData = useLoaderData({ from: "__root__" });
   const rootDomain = rootData.rootDomain;
-  const hasGoogle = rootData.googleSignIn;
-  const wsName = rootData.workspace?.name ?? "openheard";
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
@@ -188,10 +186,6 @@ function StartPage() {
     }
   }
 
-  function onGoogleClick() {
-    // Save onboarding data before the redirect.
-    saveOnboarding({ name: name.trim(), slug, whoCanPost, website: websiteUrl });
-  }
 
   if (busy) {
     return (
@@ -337,14 +331,8 @@ function StartPage() {
 
         {step === 3 && !user && (
           <div className="flex w-full flex-col items-center gap-6">
-            <p className="text-sm text-muted-foreground">All done, now sign up to continue</p>
-            <AuthForm
-              wsName={wsName}
-              hasGoogle={hasGoogle}
-              callbackURL="/start"
-              onSuccess={afterAuth}
-              onGoogleClick={onGoogleClick}
-            />
+            <p className="text-sm text-muted-foreground">Sign in to continue</p>
+            <AuthForm onSuccess={afterAuth} />
           </div>
         )}
 

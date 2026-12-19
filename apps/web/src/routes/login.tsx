@@ -1,11 +1,10 @@
-import { createFileRoute, redirect, useLoaderData, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 import { AuthForm } from "@/components/auth-form";
 import { WorkspaceLogo } from "@/components/logo";
 import { myWorkspaces } from "@/functions/admin";
 import { getUser } from "@/functions/get-user";
 import { getWorkspace } from "@/functions/workspace";
-import { getWorkspaceMemberCount } from "@/functions/invites";
 import { workspaceUrl } from "@/lib/workspace-url";
 
 type Search = { redirect?: string };
@@ -25,66 +24,24 @@ export const Route = createFileRoute("/login")({
     if (own.length > 0) throw redirect({ href: workspaceUrl(own[own.length - 1]!.id, root.rootDomain, "/dashboard") });
     throw redirect({ to: "/new" });
   },
-  loader: () => getWorkspaceMemberCount(),
   head: () => ({ meta: [{ title: "Sign in · feedback" }] }),
   component: LoginPage,
 });
 
 function LoginPage() {
-  const router = useRouter();
-  const root = useLoaderData({ from: "__root__" });
   const search = Route.useSearch();
-  const memberCount = Route.useLoaderData();
 
-  const wsName = root.workspace?.name ?? "openheard";
-  const hasGoogle = root.googleSignIn;
-  const callbackURL = search.redirect ?? (root.marketing ? "/new" : "/");
-
-  async function afterAuth() {
-    await router.invalidate();
-    if (search.redirect) {
-      router.navigate({ href: search.redirect });
-      return;
-    }
-    if (!root.marketing) {
-      router.navigate({ to: "/" });
-      return;
-    }
-    try {
-      const workspaces = await myWorkspaces();
-      const own = workspaces.filter((w) => w.id !== "default");
-      const latest = own[own.length - 1];
-      if (latest) {
-        const url = workspaceUrl(latest.id, root.rootDomain, "/dashboard");
-        try {
-          const dest = new URL(url, window.location.origin);
-          if (dest.origin === window.location.origin) {
-            router.navigate({ to: dest.pathname });
-          } else {
-            window.location.href = url;
-          }
-        } catch {
-          window.location.href = url;
-        }
-        return;
-      }
-      router.navigate({ to: "/new" });
-    } catch {
-      router.navigate({ to: "/new" });
-    }
+  function afterAuth() {
+    // A fresh document reads the new host-only session without replaying the
+    // login route's beforeLoad redirect and a second navigation concurrently.
+    window.location.replace(search.redirect ?? "/");
   }
 
   return (
     <main className="flex flex-1 items-center justify-center px-5 py-16">
       <div className="flex w-full max-w-[380px] flex-col items-center gap-6">
         <WorkspaceLogo size={32} />
-        <AuthForm
-          wsName={wsName}
-          hasGoogle={hasGoogle}
-          callbackURL={callbackURL}
-          onSuccess={afterAuth}
-          showFirstAccountHint={!root.rootDomain && memberCount === 0}
-        />
+        <AuthForm onSuccess={afterAuth} />
       </div>
     </main>
   );

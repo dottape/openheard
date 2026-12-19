@@ -257,17 +257,8 @@ export const importPosts = createServerFn({ method: "POST" })
         await db.insert(board).values({ id: boardId, workspaceId: ws, name: boardName, position: nextBoardPos++ }).onConflictDoNothing();
         boards.set(boardName.toLowerCase(), boardId);
       }
-      // Author: reuse by email, else create a member account they can claim later.
-      let authorId: string | null = null;
-      const email = r.authorEmail?.toLowerCase();
-      if (email) {
-        authorId = users.get(email) ?? null;
-        if (!authorId) {
-          authorId = crypto.randomUUID();
-          await db.insert(user).values({ id: authorId, name: r.authorName || email.split("@")[0]!, email, emailVerified: false, role: "member" }).onConflictDoNothing();
-          users.set(email, authorId);
-        }
-      }
+      // Imports must never reserve a mailbox belonging to a future federated user.
+      const authorId = r.authorEmail ? users.get(r.authorEmail.toLowerCase()) ?? null : null;
       // Status: match words, fall back to open.
       let statusKey = openKey;
       if (r.status) {

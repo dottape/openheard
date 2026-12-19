@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 import { ChatCircleIcon, PushPinIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, redirect, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
@@ -30,12 +31,12 @@ export const Route = createFileRoute("/")({
   loaderDeps: ({ search }) => search,
   loader: async ({ deps, parentMatchPromise }) => {
     const parent = await parentMatchPromise;
-    if (parent.loaderData?.marketing) return { posts: [], total: 0, marketing: true as const };
+    if (parent.loaderData?.marketing) return { posts: [], total: 0, renderedAt: Date.now(), marketing: true as const };
     const data = await listPosts({ data: { ...deps, sort: deps.sort ?? "trending", limit: 30 } });
     if (data.total === 0 && !deps.q && !deps.board && !deps.status) {
       if (parent.loaderData?.user?.role === "admin" && parent.loaderData?.workspace.name === "openheard") throw redirect({ to: "/welcome" });
     }
-    return { ...data, marketing: false as const };
+    return { ...data, renderedAt: Date.now(), marketing: false as const };
   },
   head: ({ loaderData }) => {
     if (!loaderData?.marketing) return {};
@@ -64,7 +65,7 @@ function IndexPage() {
 }
 
 function BoardPage() {
-  const { posts: firstPage, total } = Route.useLoaderData();
+  const { posts: firstPage, total, renderedAt } = Route.useLoaderData();
   const root = useLoaderData({ from: "__root__" });
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/" });
@@ -127,6 +128,7 @@ function BoardPage() {
   const signedIn = !!root.user;
   const canPost = signedIn && (root.workspace.whoCanPost !== "members" || root.user?.role !== "guest");
   const filtered = !!(search.q || search.status || search.board);
+  const selectedBoard = root.boards.find((b) => b.id === search.board);
 
   function tryCompose() {
     if (!signedIn) {
@@ -162,6 +164,16 @@ function BoardPage() {
 
   return (
     <Shell rail={rail}>
+      {selectedBoard && (
+        <div className="flex flex-col gap-2">
+          <h1 className="text-xl font-semibold">{selectedBoard.name}</h1>
+          {selectedBoard.description && <p className="text-sm text-muted-foreground">{selectedBoard.description}</p>}
+          <div className="flex flex-wrap gap-4 text-sm">
+            {root.workspace.showRoadmap && <Link to="/roadmap" search={{ board: selectedBoard.id }} className="text-link hover:underline">Roadmap</Link>}
+            {selectedBoard.id === profile.secondary.board && <a href={`https://${profile.secondary.domain}/`} className="text-link hover:underline">Open {profile.secondary.name} ↗</a>}
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-[18px]">
           {(["trending", "top", "new"] as const).map((s) => (
@@ -200,15 +212,14 @@ function BoardPage() {
             const st = root.statuses.find((x) => x.key === p.status);
             const showStatus = st && st.kind !== "open";
             return (
-              <li key={p.id}>
-                <Link
-                  to="/p/$id"
-                  params={{ id: String(p.id) }}
-                  data-row-index={i}
-                  data-focused={focused === i || undefined}
-                  onMouseEnter={() => setFocused(i)}
-                  className={cn("group/row flex items-start gap-6 py-6 first:pt-2", isOptimistic && "opacity-60")}
-                >
+              <li
+                key={p.id}
+                data-row-index={i}
+                data-focused={focused === i || undefined}
+                onMouseEnter={() => setFocused(i)}
+                className={cn("group/row flex items-start gap-6 py-6 first:pt-2", isOptimistic && "opacity-60")}
+              >
+                <Link to="/p/$id" params={{ id: String(p.id) }} className="flex min-w-0 flex-1 items-start gap-6">
                   <span className="hidden w-8 shrink-0 pt-1 text-xs text-faint tabular-nums md:block">{sort === "trending" ? String(i + 1).padStart(2, "0") : ""}</span>
                   <div className="flex min-w-0 flex-1 flex-col gap-2">
                     <div className="flex items-center gap-2 text-[14px] font-semibold tracking-[-0.01em] text-foreground/90 group-hover/row:text-foreground group-data-focused/row:text-foreground">
@@ -225,12 +236,23 @@ function BoardPage() {
                       <span className="inline-flex items-center gap-1.5 text-faint">
                         <Avatar name={p.author?.name ?? "?"} image={p.author?.image} size={16} />
                         {p.author?.name ?? "someone"}
-                        <span>· {ago(p.createdAt)}</span>
+                        <span>· {ago(p.createdAt, renderedAt)}</span>
                       </span>
                     </div>
                   </div>
-                  <VoteButton postId={p.id} count={p.voteCount} voted={p.voted} signedIn={signedIn} anonymousVoting={root.workspace.anonymousVoting} className="group-data-focused/row:border-input" />
                 </Link>
+                {!isOptimistic && (
+                  <VoteButton
+                    postId={p.id}
+                    count={p.voteCount}
+                    voted={p.voted}
+                    downvoteCount={p.downvoteCount}
+                    downvoted={p.downvoted}
+                    signedIn={signedIn}
+                    anonymousVoting={root.workspace.anonymousVoting}
+                    className="group-data-focused/row:border-input"
+                  />
+                )}
               </li>
             );
           })}

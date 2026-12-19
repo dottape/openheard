@@ -1,14 +1,17 @@
+import { profile } from "@openheard/db/community";
 // Who hears about a status change or a changelog entry, and the sending.
 // Server-only: it pulls the database in. Server functions import it inside
 // their handlers.
-import { changelogSubscriber, comment, emailOptout, post, user, vote } from "@openheard/db";
+import { changelogSubscriber, comment, emailOptout, post, statusSubscription, user, vote } from "@openheard/db";
 import type { Db, EmailKind } from "@openheard/db";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { DEMO_ADMIN_ID, isDemo } from "./demo";
-import { type SendResult, sendEmail } from "./email";
-import { type EmailTokenKind, signEmailToken } from "./email-token";
-import { type Rendered, type StatusLabel, type Unsub, changelogEmail, statusChangeEmail } from "./notify-email";
+import { releaseProduct, type ProductChoice } from "./products";
+import { type SendResult, sendUpdate } from "./email";
+import { unsubLinks } from "./email-token";
+import type { Publication } from "./mail-brand";
+import { type Rendered, type StatusLabel, changelogEmail, statusChangeEmail } from "./notify-email";
 
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
 
@@ -64,7 +67,13 @@ type WorkspaceLike = { id: string; statusEmails: boolean };
 
 export async function statusRecipients(db: Db, ws: WorkspaceLike, postIds: number[], actor: { id: string; email?: string | null }): Promise<Candidate[]> {
   if (isDemo(ws) || !ws.statusEmails) return [];
-  const [candidates, out] = await Promise.all([followersOf(db, postIds), optedOut(db, ws.id, "status")]);
+  const [followers, out, permissions] = await Promise.all([
+    followersOf(db, postIds),
+    optedOut(db, ws.id, "status"),
+    db.select({ email: statusSubscription.email }).from(statusSubscription).where(eq(statusSubscription.workspaceId, ws.id)),
+  ]);
+  const allowed = new Set(permissions.map((row) => row.email));
+  const candidates = followers.filter((row) => allowed.has(normalizeEmail(row.email)));
   return capped(pickRecipients(candidates, { actorId: actor.id, actorEmail: actor.email, optedOut: out }), "status-email");
 }
 
@@ -74,42 +83,27 @@ function capped<T>(list: T[], label: string): T[] {
   return list.slice(0, MAX_RECIPIENTS_PER_EVENT);
 }
 
-export type ChangelogRecipient = Candidate & { follows: boolean; subscribed: boolean };
-
-// Followers of the linked posts (under the status-email rules) plus confirmed
-// changelog subscribers, one entry per address.
-export async function changelogRecipients(db: Db, ws: WorkspaceLike, postIds: number[], actor: { id: string; email?: string | null }): Promise<ChangelogRecipient[]> {
+// A vote, a comment or a status subscription never grants release email permission.
+export async function changelogRecipients(db: Db, ws: WorkspaceLike, product: Exclude<ProductChoice, "both">, actor: { id: string; email?: string | null }): Promise<Candidate[]> {
   if (isDemo(ws)) return [];
-  const followers = await statusRecipients(db, ws, postIds, actor);
   const [subs, out] = await Promise.all([
-    db
-      .select({ email: changelogSubscriber.email })
-      .from(changelogSubscriber)
-      .where(and(eq(changelogSubscriber.workspaceId, ws.id), isNotNull(changelogSubscriber.confirmedAt)))
-      .orderBy(asc(changelogSubscriber.email))
-      .limit(CANDIDATE_LIMIT),
+    db.select({ email: changelogSubscriber.email }).from(changelogSubscriber)
+      .where(and(eq(changelogSubscriber.workspaceId, ws.id), isNotNull(changelogSubscriber.confirmedAt),
+        inArray(changelogSubscriber.product, [product, "both"])))
+      .orderBy(asc(changelogSubscriber.email)).limit(CANDIDATE_LIMIT),
     optedOut(db, ws.id, "changelog"),
   ]);
-  const subscribers = pickRecipients(
-    subs.map((s) => ({ userId: null, email: s.email })),
-    { actorId: actor.id, actorEmail: actor.email, optedOut: out },
-  );
-  const subscribed = new Set(subscribers.map((s) => s.email));
-  const byEmail = new Map<string, ChangelogRecipient>();
-  for (const f of followers) byEmail.set(f.email, { ...f, follows: true, subscribed: subscribed.has(f.email) });
-  for (const s of subscribers) if (!byEmail.has(s.email)) byEmail.set(s.email, { ...s, follows: false, subscribed: true });
-  return capped([...byEmail.values()], "changelog-email");
+  return capped(pickRecipients(subs.map(({ email }) => ({ userId: null, email })),
+    { actorId: actor.id, actorEmail: actor.email, optedOut: out }), "changelog-email");
 }
-
-// ---- sending ----
 
 const CONCURRENCY = 4;
 
-export type Outgoing = { to: string } & Rendered & { headers?: Record<string, string> };
-export type Sender = (to: string, subject: string, html: string, text: string, opts?: { headers?: Record<string, string> }) => Promise<SendResult>;
+export type Outgoing = { to: string; product: Publication } & Rendered & { headers?: Record<string, string> };
+export type Sender = (to: string, subject: string, html: string, text: string, opts: { headers?: Record<string, string>; product: Publication; stream: "status" }) => Promise<SendResult>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function deliver(messages: Outgoing[], send: Sender = sendEmail, label = "notify"): Promise<{ sent: number; failed: number; skipped: number }> {
+export async function deliver(messages: Outgoing[], send: Sender = sendUpdate, label = "notify"): Promise<{ sent: number; failed: number; skipped: number }> {
   const queue = messages.slice(0, MAX_RECIPIENTS_PER_EVENT);
   let skipped = messages.length - queue.length;
   let sent = 0;
@@ -121,11 +115,11 @@ export async function deliver(messages: Outgoing[], send: Sender = sendEmail, la
         skipped++;
         continue;
       }
-      let res = await send(m.to, m.subject, m.html, m.text, { headers: m.headers });
+      let res = await send(m.to, m.subject, m.html, m.text, { headers: m.headers, product: m.product, stream: "status" });
       // One backoff for a rate limit; a daily cap will not lift this invocation.
       for (let attempt = 1; !res.ok && res.code === "E_RATE_LIMIT_EXCEEDED" && attempt <= 2; attempt++) {
         await sleep(500 * 2 ** attempt);
-        res = await send(m.to, m.subject, m.html, m.text, { headers: m.headers });
+        res = await send(m.to, m.subject, m.html, m.text, { headers: m.headers, product: m.product, stream: "status" });
       }
       if (res.ok) sent++;
       else {
@@ -160,24 +154,6 @@ async function secret(): Promise<string> {
   return (env as unknown as { BETTER_AUTH_SECRET: string }).BETTER_AUTH_SECRET;
 }
 
-const UNSUB_LABEL: Record<Exclude<EmailTokenKind, "confirm">, string> = {
-  status: "Stop emails about posts you follow",
-  changelog: "Stop changelog emails",
-};
-
-async function unsubLinks(origin: string, workspaceId: string, email: string, kinds: Exclude<EmailTokenKind, "confirm">[], key: string) {
-  const unsubs: Unsub[] = [];
-  let header: Record<string, string> | undefined;
-  for (const k of kinds) {
-    const t = await signEmailToken({ k, w: workspaceId, e: email }, key);
-    unsubs.push({ url: `${origin}/unsubscribe?t=${t}`, label: UNSUB_LABEL[k] });
-    // The inbox's own unsubscribe button: one POST, no page, no sign-in.
-    // The last kind wins, so a changelog email's button stops changelog mail.
-    header = { "List-Unsubscribe": `<${origin}/api/unsubscribe?t=${t}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
-  }
-  return { unsubs, headers: header };
-}
-
 export type StatusChange = {
   postId: number;
   postTitle: string;
@@ -198,11 +174,14 @@ export async function buildStatusEmails(input: {
   const recipients = await statusRecipients(db, workspace, [change.postId], actor);
   if (!recipients.length) return [];
   const key = input.key ?? (await secret());
+  const [record] = await db.select({ board: post.boardId }).from(post).where(and(eq(post.id, change.postId), eq(post.workspaceId, workspace.id)));
+  if (!record) return [];
+  const product = record.board === profile.secondary.board ? profile.secondary.id : profile.primary.id;
   const postUrl = `${origin}/p/${change.postId}`;
   return Promise.all(
     recipients.map(async (r) => {
       const { unsubs, headers } = await unsubLinks(origin, workspace.id, r.email, ["status"], key);
-      return { to: r.email, headers, ...statusChangeEmail({ workspaceName: workspace.name, postTitle: change.postTitle, postUrl, from: change.from, to: change.to, note: change.note, unsubs }) };
+      return { to: r.email, product, headers, ...statusChangeEmail({ product, workspaceName: workspace.name, postTitle: change.postTitle, postUrl, from: change.from, to: change.to, note: change.note, unsubs }) };
     }),
   );
 }
@@ -217,18 +196,19 @@ export async function buildChangelogEmails(input: {
   key?: string;
 }): Promise<Outgoing[]> {
   const { db, workspace, origin, actor, entry, posts } = input;
-  const recipients = await changelogRecipients(db, workspace, posts.map((p) => p.id), actor);
+  const product = releaseProduct(entry.title);
+  if (!product) return [];
+  const recipients = await changelogRecipients(db, workspace, product, actor);
   if (!recipients.length) return [];
   const key = input.key ?? (await secret());
   const linked = posts.map((p) => ({ title: p.title, url: `${origin}/p/${p.id}` }));
   return Promise.all(
     recipients.map(async (r) => {
-      const kinds: ("status" | "changelog")[] = [...(r.follows ? (["status"] as const) : []), ...(r.subscribed ? (["changelog"] as const) : [])];
-      const { unsubs, headers } = await unsubLinks(origin, workspace.id, r.email, kinds, key);
+      const { unsubs, headers } = await unsubLinks(origin, workspace.id, r.email, ["changelog"], key);
       return {
-        to: r.email,
+        to: r.email, product,
         headers,
-        ...changelogEmail({ workspaceName: workspace.name, title: entry.title, version: entry.version, body: entry.body, entryUrl: `${origin}/changelog`, posts: linked, follows: r.follows, unsubs }),
+        ...changelogEmail({ product, title: entry.title.slice(entry.title.indexOf(" · ") + 3), version: entry.version, body: entry.body, entryUrl: `${origin}/changelog`, posts: linked, unsubs }),
       };
     }),
   );

@@ -11,7 +11,14 @@ export function isPublicCacheable(pathname: string): boolean {
 // with whatever query string the caller likes. Only `ws` (local dev) changes
 // the answer, so everything else is dropped from its cache key.
 export function edgeCacheKey(url: URL): string {
-  if (url.pathname !== "/widget.json") return url.toString();
+  if (url.pathname !== "/widget.json") {
+    // HTML contains hashed chunk URLs. Never reuse it across client releases.
+    const build = process.env.COMMUNITY_BUILD_ID;
+    if (!build) return url.toString();
+    const key = new URL(url);
+    key.searchParams.set("__build", build);
+    return key.toString();
+  }
   const ws = url.searchParams.get("ws");
   return url.origin + url.pathname + (ws ? `?ws=${encodeURIComponent(ws)}` : "");
 }
@@ -47,5 +54,5 @@ export async function purgeWorkspaceCache(origin: string, postIds?: number[]): P
   if (postIds) {
     for (const id of postIds) paths.push(`/p/${id}`);
   }
-  await Promise.all(paths.map((p) => cache.delete(new Request(origin + p))));
+  await Promise.all(paths.map((p) => cache.delete(new Request(edgeCacheKey(new URL(origin + p))))));
 }

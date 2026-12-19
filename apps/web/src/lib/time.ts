@@ -9,8 +9,8 @@ const units: [number, Intl.RelativeTimeFormatUnit][] = [
 ];
 
 // "2d", "3w": short enough to sit in a meta row.
-export function ago(date: Date | number | string): string {
-  let diff = (Date.now() - new Date(date).getTime()) / 1000;
+export function ago(date: Date | number | string, now = Date.now()): string {
+  let diff = (now - new Date(date).getTime()) / 1000;
   if (diff < 45) return "now";
   const short: Record<string, string> = { second: "s", minute: "m", hour: "h", day: "d", week: "w", month: "mo", year: "y" };
   for (const [size, unit] of units) {
@@ -25,11 +25,11 @@ export function longDate(date: Date | number | string): string {
 }
 
 export function fullDate(date: Date | number | string): string {
-  return new Date(date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return new Date(date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
 // "3d ago", or "just now" when it is fresh. For sentences, not meta rows.
-export function since(date: Date | number | string): string {
-  const a = ago(date);
+export function since(date: Date | number | string, now = Date.now()): string {
+  const a = ago(date, now);
   return a === "now" ? "just now" : `${a} ago`;
 }

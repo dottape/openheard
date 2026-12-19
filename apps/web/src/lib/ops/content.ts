@@ -5,7 +5,8 @@ import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { HELP_SLUG, type HelpIcon, uniqueSlug } from "@/lib/help";
 import { removeHelpArticle } from "@/lib/help-db";
 import { notifyIntegrations } from "@/lib/integration-db";
-import { buildChangelogEmails, buildStatusEmails, deliver, inBackground, type Outgoing } from "@/lib/notify";
+import { changelogRecipients, buildStatusEmails, deliver, inBackground, type Outgoing } from "@/lib/notify";
+import { releaseProduct } from "@/lib/products";
 import { listStatuses, statusOfKind } from "@/lib/status-db";
 
 import { type OpCtx, OpError, listOf, refresh } from "./context";
@@ -135,10 +136,6 @@ export async function listChangelogAdmin(ctx: OpCtx, opts: { drafts?: boolean } 
   return entries.map((e) => ({ ...e, posts: e.posts.map((p) => p.post) }));
 }
 
-async function releaseAnnouncement(db: Db, id: number) {
-  await db.update(changelogEntry).set({ emailedAt: null }).where(eq(changelogEntry.id, id));
-}
-
 // Saves an entry. Publishing moves its linked posts to done; the first
 // publish emails subscribers and the linked posts' followers, later saves of
 // a published entry stay quiet.
@@ -187,11 +184,11 @@ export async function saveChangelog(ctx: OpCtx, data: { id?: number; title: stri
     db.delete(changelogPost).where(eq(changelogPost.entryId, entryId)),
     ...chunks.map((ids) => db.insert(changelogPost).values(ids.map((postId) => ({ entryId, postId })))),
   ];
-  const claimAt = writes.length;
+  const claimAt = data.publish && !wasPublished && releaseProduct(title) ? writes.length : -1;
   const shipAt: number[] = [];
   if (data.publish) {
     // Claiming emailedAt with a conditional update means two saves at once cannot both announce.
-    writes.push(db.update(changelogEntry).set({ emailedAt: new Date() }).where(and(eq(changelogEntry.id, entryId), isNull(changelogEntry.emailedAt))).returning({ id: changelogEntry.id }));
+    if (claimAt >= 0) writes.push(db.update(changelogEntry).set({ emailedAt: new Date() }).where(and(eq(changelogEntry.id, entryId), isNull(changelogEntry.emailedAt))).returning({ id: changelogEntry.id }));
     // Shipping closes the loop: linked posts move to done. The timeline row
     // is written from the post's status just before the move, so only posts
     // this save actually moved get one, and a racing save does not email twice.
@@ -228,7 +225,7 @@ export async function saveChangelog(ctx: OpCtx, data: { id?: number; title: stri
     if (created) await db.delete(changelogEntry).where(eq(changelogEntry.id, entryId));
     throw err;
   }
-  const announce = data.publish && (results[claimAt] as unknown[]).length > 0;
+  const announce = claimAt >= 0 && (results[claimAt] as unknown[]).length > 0;
   const shipped = shipAt.flatMap((i) => results[i] as { id: number; status: string }[]).map((p) => ({ id: p.id, status: p.status ?? "" }));
   refresh(ctx, shipped.map((p) => p.id));
   if (data.publish && !wasPublished) notifyIntegrations(db, ws, { type: "changelog.published", entryId: id! }, ctx.origin);
@@ -238,20 +235,15 @@ export async function saveChangelog(ctx: OpCtx, data: { id?: number; title: stri
     const origin = ctx.origin;
     await inBackground("changelog-email", async () => {
       const posts = postIds.length ? await db.select({ id: post.id, title: post.title }).from(post).where(inArray(post.id, postIds)) : [];
-      if (announce) {
-        // emailedAt is claimed before sending; if nobody got the email, give
-        // the claim back so the next save of this entry tries again.
-        let delivered = false;
-        try {
-          const out = await buildChangelogEmails({ db, workspace, origin, actor, entry: { title, version: version ?? undefined, body }, posts });
-          delivered = !out.length || (await deliver(out, undefined, "changelog-email")).sent > 0;
-        } finally {
-          if (!delivered) await releaseAnnouncement(db, id!);
-        }
-        return;
-      }
-      // An already-announced entry gained posts: their followers still
-      // hear that the post shipped, one email per post.
+      // mail_publication enqueues the newsletter in the same transaction as the
+      // claim. Here we only need to exclude subscribers from duplicate status mail.
+      const product = releaseProduct(title);
+      const notified = new Set(announce && product && shipped.length
+        ? (await changelogRecipients(db, workspace, product, actor)).map((r) => r.email)
+        : []);
+      if (!shipped.length || !workspace.statusEmails) return;
+      // Send separate post updates to followers who opted in to status mail.
+      // People already included in the release message only get that email.
       const statuses = await listStatuses(db, ws);
       const label = (key: string) => {
         const s = statuses.find((x) => x.key === key);
@@ -263,7 +255,7 @@ export async function saveChangelog(ctx: OpCtx, data: { id?: number; title: stri
         const change = { postId: p.id, postTitle, from: label(p.status), to: label(done), note: `Shipped in ${version || title}` };
         out.push(...(await buildStatusEmails({ db, workspace, origin, actor, change })));
       }
-      await deliver(out, undefined, "changelog-email");
+      await deliver(out.filter((mail) => !notified.has(mail.to)), undefined, "status-email");
     });
   }
   return { id: id!, published: data.publish, shipped: shipped.map((p) => p.id), announced: announce };

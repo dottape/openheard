@@ -1,3 +1,4 @@
+import { mailBrand, type MailKind } from "./mail-brand";
 const DEFAULT_FROM = { email: "hello@openheard.com", name: "openheard" };
 
 // Self-hosters send from their own Email Sending domain via EMAIL_FROM / EMAIL_FROM_NAME.
@@ -41,13 +42,29 @@ export function emailButton(href: string, label: string) {
 
 export type SendResult = { ok: boolean; code?: string };
 
+// A release cannot select a transactional sender or supply arbitrary headers.
+export type MailOptions = MailKind & { headers?: Record<string, string> };
+export async function sendUpdate(to: string, subject: string, html: string, text: string, opts: MailOptions, bindings?: { UPDATES_EMAIL?: SendEmail; NEWS_EMAIL?: SendEmail }): Promise<SendResult> {
+  try {
+    const channels = bindings ?? (await import("@openheard/env/server")).env as unknown as { UPDATES_EMAIL?: SendEmail; NEWS_EMAIL?: SendEmail };
+    const binding = opts.stream === "release" ? channels.NEWS_EMAIL : channels.UPDATES_EMAIL;
+    if (!binding) return { ok: false, code: "email_disabled" };
+    const receipt = await binding.send({
+      ...mailBrand(opts), to, subject, html, text, ...(opts.headers ? { headers: opts.headers } : {}),
+    });
+    return { ok: Boolean(receipt?.messageId) };
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    return { ok: false, code: typeof code === "string" ? code : undefined };
+  }
+}
+
 // Never throws: a failed send is logged and reported, the caller carries on.
 export async function sendEmail(to: string, subject: string, html: string, text: string, opts?: { headers?: Record<string, string> }): Promise<SendResult> {
   try {
     const { env } = await import("@openheard/env/server");
     if (!(env as any).EMAIL) {
-      console.log(`[email] No EMAIL binding — logging instead\n  To: ${to}\n  Subject: ${subject}\n  ${text.replace(/\n/g, "\n  ")}`);
-      return { ok: true };
+      return { ok: false, code: "email_disabled" };
     }
     const replyTo = (env as unknown as { EMAIL_REPLY_TO?: string }).EMAIL_REPLY_TO;
     const result = await (env as any).EMAIL.send({ to, from: sender(env as any), subject, html, text, ...(replyTo ? { replyTo } : {}), ...(opts?.headers ? { headers: opts.headers } : {}) });

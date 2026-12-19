@@ -172,3 +172,14 @@ visitors into voting or posting. Clear the list to allow any site again.
 - `/widget.js` and `/widget.json` are public and readable from any origin.
   `/widget.json` is cached at the edge per workspace, whatever its query
   string, and rate limited per IP.
+
+## Inline discussions on Atlas
+
+The documentation embeds the native panel within the page. Omit `post` for the board. A positive integer selects a single discussion without the board navigation. Keep the direct link on the host. The thread sends its content height in an `openheard:height` message. Check the message origin and source window before applying a bounded height. The inline theme matches the host and leaves the standalone board and launcher unchanged.
+
+```html
+<iframe title="Discuss RFC 0006" loading="lazy"
+  src="https://community.atlas.example/widget?inline=true&amp;post=6&amp;lang=en"></iframe>
+```
+
+The supported interface languages are `en`, `it`, `fr` and `es`. Posts, board names and comments retain their original text. A visitor can sign in through the existing popup, vote and publish a public comment without leaving the documentation. Do not send account data, drafts or credentials in iframe parameters. Restrict the workspace embed origins to `https://atlas.example` and keep a normal link to the discussion available when the embed cannot load.
