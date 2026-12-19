@@ -95,18 +95,71 @@ async function authorize(request: Request, db: Db, clients: Client[]) {
   return new Response(null, { status: 303, headers: { location: callback.toString() } });
 }
 
+const provider = z.enum(["google", "apple"]);
+const social = { provider, intent: z.enum(["login", "signup", "link"]) };
+const startInput = authorization.extend(social);
+const tokenInput = z.union([exchange, exchange.extend(social)]);
+const subject = z.object({
+  issuer: z.literal(profile.identityOrigin), subject: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+  alias: z.string().min(1).max(128), email: z.string().trim().toLowerCase().max(254).email(),
+});
+type Identity = {
+  providers(): Promise<unknown>;
+  profile(subject: string): Promise<unknown>;
+  start(input: z.infer<typeof startInput> & { subject?: string }): Promise<unknown>;
+  redeem(input: z.infer<typeof exchange> & Pick<z.infer<typeof startInput>, "provider" | "intent">): Promise<unknown>;
+};
+const identity = () => (env as unknown as { MOBILE_IDENTITY?: Identity }).MOBILE_IDENTITY;
+
+async function start(request: Request, clients: Client[], subjectId?: string) {
+  const input = startInput.safeParse(await request.json().catch(() => null));
+  if (!input.success) return reject(400);
+  const p = input.data;
+  if ((p.intent === "link") !== Boolean(subjectId)) return reject(403);
+  if (!clients.some(c => c.id === p.client_id && c.redirect === p.redirect_uri)) return reject(400);
+  const service = identity();
+  if (!service) return reject(503);
+  const result = await service.start(subjectId ? { ...p, subject: subjectId } : p);
+  if (!result) return reject(400);
+  const { url } = z.object({ url: z.string() }).parse(result);
+  const prefix = profile.identityOrigin + "/api/community/mobile/start?ticket=";
+  if (!url.startsWith(prefix) || !opaque.safeParse(url.slice(prefix.length)).success) return reject(503);
+  return Response.json({ url });
+}
+
 async function token(request: Request, db: Db, clients: Client[]) {
-  const input = exchange.safeParse(await request.json().catch(() => null));
+  const input = tokenInput.safeParse(await request.json().catch(() => null));
   if (!input.success) return reject(400);
   const p = input.data;
   const c = clients.find(c => c.id === p.client_id && c.redirect === p.redirect_uri);
   if (!c) return reject(400);
-  const [code] = await db.delete(grant).where(and(eq(grant.kind, "code"), eq(grant.digest, await digest(p.code)),
-    eq(grant.registration, registration(c)), eq(grant.challenge, await digest(p.code_verifier)), gt(grant.expires, Date.now()))).returning();
-  if (!code || !await member(db, code.subject)) return reject(400);
+  let id: string;
+  if ("provider" in p) {
+    const service = identity();
+    if (!service) return reject(503);
+    const verified = subject.safeParse(await service.redeem(p));
+    if (!verified.success) return reject(400);
+    const { subject: stable, email, alias } = verified.data;
+    id = stable;
+    // The verified issuer owns the stable subject. No mailbox-based joins.
+    if (p.intent !== "link") {
+      const [created] = await db.insert(user).values({
+        id, email, name: alias, emailVerified: true, role: "member",
+      }).onConflictDoNothing().returning({ id: user.id });
+      if (created) await db.insert(membership).values({ workspaceId: "default", userId: id, role: "member" }).onConflictDoNothing();
+    }
+    const [existing] = await db.select({ email: user.email }).from(user).where(eq(user.id, id)).limit(1);
+    if (!existing || existing.email !== email) return reject(409);
+  } else {
+    const [code] = await db.delete(grant).where(and(eq(grant.kind, "code"), eq(grant.digest, await digest(p.code)),
+      eq(grant.registration, registration(c)), eq(grant.challenge, await digest(p.code_verifier)), gt(grant.expires, Date.now()))).returning();
+    if (!code) return reject(400);
+    id = code.subject;
+  }
+  if (!await member(db, id)) return reject(403);
   const value = secret();
   const seconds = 7 * 86400;
-  await db.insert(grant).values({ digest: await digest(value), kind: "access", subject: code.subject,
+  await db.insert(grant).values({ digest: await digest(value), kind: "access", subject: id,
     registration: registration(c), expires: Date.now() + seconds * 1000 });
   return Response.json({ access_token: value, token_type: "Bearer", expires_in: seconds });
 }
@@ -152,6 +205,11 @@ async function handle(raw: Request) {
   if (path === "/authorize") return authorize(request, db, clients);
   if (url.search || request.headers.has("origin") || request.headers.has("cookie")) return reject(400);
   if (path === "/token") return write ? token(request, db, clients) : reject(405);
+  if (path === "/providers" && !write) {
+    const list = await identity()?.providers();
+    return Response.json({ providers: z.array(provider).max(2).parse(list ?? []) });
+  }
+  if (path === "/social/start" && write && !request.headers.has("authorization")) return start(request, clients);
   const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
   if (!bearer) return reject(401);
   const key = await digest(bearer[1]!);
@@ -164,7 +222,15 @@ async function handle(raw: Request) {
   }
   const account = await member(db, access.subject);
   if (!account) return reject(401);
-  if (path === "/me" && !write) return Response.json(account);
+  if (path === "/me" && !write) {
+    const service = identity();
+    if (!service) return Response.json(account);
+    // Temporary provider outages must not break an existing email session.
+    const extra = await service.profile(account.id).catch(() => null);
+    const details = z.object({ username: z.string().max(128).nullable(), linkedProviders: z.array(provider).max(2) }).safeParse(extra);
+    return Response.json(details.success ? { ...account, ...details.data } : account);
+  }
+  if (path === "/social/start" && write) return start(request, [c], account.id);
   if (write && !(await rateLimit("mobile:member:" + account.id, { max: 15, failClosed: true })).allowed) return reject(429);
   return mobilePosts(request, path, db, account, c.board);
 }

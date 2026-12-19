@@ -201,7 +201,7 @@ describe("Delegated mobile client", () => {
   const client = { id: "reader-ios", redirect: "org.example.reader.ios://oauth/callback", board: "ideas", name: "Reader" };
   const host = profile.host;
   const categories = profile.categories;
-  const settings = env as unknown as { MOBILE_CLIENTS?: string };
+  const settings = env as unknown as { MOBILE_CLIENTS?: string; MOBILE_IDENTITY?: unknown };
   const verifier = "a".repeat(43);
   const state = "s".repeat(43);
   const base = h.origin + "/api/mobile/v1";
@@ -220,6 +220,7 @@ describe("Delegated mobile client", () => {
   });
   afterEach(() => {
     delete settings.MOBILE_CLIENTS;
+    delete settings.MOBILE_IDENTITY;
     Object.assign(profile, { host, categories });
   });
   async function signedIn(issuer = profile.identityOrigin) {
@@ -235,6 +236,43 @@ describe("Delegated mobile client", () => {
     ]);
     expect(await h.db.select().from(schema.user)).toHaveLength(0);
   });
+  it("only starts mobile links for the bearer subject, and exchanges an issuer response without exposing email", async () => {
+    const { mobile } = await import("./mobile");
+    const request = (path: string, value?: unknown, bearer?: string) => mobile(new Request(base + path, {
+      method: value ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...(bearer ? { authorization: "Bearer " + bearer } : {}) },
+      body: value ? JSON.stringify(value) : undefined,
+    }));
+    expect(await (await request("/providers")).json()).toEqual({ providers: [] });
+    const details = { username: "test", linkedProviders: ["apple"] };
+    const ticket = { url: profile.identityOrigin + "/api/community/mobile/start?ticket=" + "a".repeat(43) };
+    const actor = { issuer: profile.identityOrigin, subject: "abc", alias: "Tester", email: "tester@example.org" };
+    const start = vi.fn(async (_input: unknown) => ticket);
+    const redeem = vi.fn(async () => actor);
+    settings.MOBILE_IDENTITY = { providers: async () => ["apple"], profile: async () => details, start, redeem };
+    expect(await (await request("/providers")).json()).toEqual({ providers: ["apple"] });
+    const fields = { ...Object.fromEntries(new URL(authorize).searchParams), provider: "apple", intent: "signup" };
+    expect((await request("/social/start", { ...fields, subject: "x" })).status).toBe(400);
+    expect((await request("/social/start", { ...fields, intent: "link" })).status).toBe(403);
+    expect((await request("/social/start", { ...fields, provider: "other" })).status).toBe(400);
+    expect(start).not.toHaveBeenCalled();
+    start.mockResolvedValueOnce({ url: "https://other.invalid/?ticket=123" });
+    expect((await request("/social/start", fields)).status).toBe(503);
+    expect(await (await request("/social/start", fields)).json()).toEqual(ticket);
+    const input = { client_id: client.id, redirect_uri: client.redirect, provider: "apple", intent: "signup",
+      code: "x".repeat(43), code_verifier: verifier, grant_type: "authorization_code" };
+    redeem.mockResolvedValueOnce({ ...actor, issuer: "https://other.invalid" });
+    expect((await request("/token", input)).status).toBe(400);
+    expect((await request("/token", { ...input, intent: "link" })).status).toBe(409);
+    const { access_token } = await (await request("/token", input)).json() as { access_token: string };
+    expect(await (await request("/me", undefined, access_token)).json()).toEqual({ id: "abc", name: "Tester", ...details });
+    expect((await request("/social/start", { ...fields, intent: "link" }, access_token)).status).toBe(200);
+    expect(start).toHaveBeenLastCalledWith({ ...fields, intent: "link", subject: "abc" });
+    redeem.mockResolvedValueOnce({ ...actor, subject: "someone-else" });
+    expect((await request("/token", input)).status).toBe(409);
+    expect(await h.db.select().from(schema.user)).toHaveLength(1);
+  });
+
   it("requires consent, exact redirect and S256, consumes a code once and revokes bearer access", async () => {
     const { mobile } = await import("./mobile");
     const run = (url: string, init?: RequestInit) => mobile(new Request(url, init));
