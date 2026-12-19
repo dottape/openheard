@@ -30,6 +30,9 @@ function login(data: unknown = input) {
   return createAuth().handler(request(profile.signInPath.slice(1), data));
 }
 const originalProviders = profile.authProviders;
+const initialHost = profile.hostedLoginOrigin;
+beforeEach(() => { delete profile.hostedLoginOrigin; });
+afterEach(() => { if (initialHost) profile.hostedLoginOrigin = initialHost; else delete profile.hostedLoginOrigin; });
 afterEach(() => { Object.assign(profile, { authProviders: originalProviders }); });
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -222,6 +225,91 @@ describe("Delegated mobile client", () => {
     delete settings.MOBILE_CLIENTS;
     delete settings.MOBILE_IDENTITY;
     Object.assign(profile, { host, categories });
+  });
+  describe("hosted login", () => {
+    const host = "https://login.example";
+    const code = "c".repeat(43);
+    const issuer = () => (env as unknown as { COMMUNITY_IDENTITY: { hostedRedeem?: ReturnType<typeof vi.fn> } }).COMMUNITY_IDENTITY;
+    beforeEach(() => {
+      profile.hostedLoginOrigin = host;
+      issuer().hostedRedeem = vi.fn().mockResolvedValue({
+        issuer: profile.identityOrigin, subject: "owner", email: address, alias: "Original", username: "handle",
+      });
+    });
+    afterEach(() => {
+      delete profile.hostedLoginOrigin;
+      delete issuer().hostedRedeem;
+    });
+    async function launch(redirect: string) {
+      const { hostedLogin } = await import("./hosted-login");
+      const start = await hostedLogin(new Request(h.origin + "/api/identity/start?redirect=" + encodeURIComponent(redirect)));
+      expect(start.status).toBe(303);
+      const target = new URL(start.headers.get("location")!);
+      expect(target.origin).toBe(host);
+      const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+      const state = target.searchParams.get("state")!;
+      const finish = (source = host, value = state) => hostedLogin(new Request(h.origin + "/api/identity/callback", {
+        method: "POST", headers: { origin: source, cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ state: value, code }),
+      }));
+      return { finish, target };
+    }
+    it("keeps a verified administrator limited to member capabilities in mobile sessions", async () => {
+      await h.db.insert(schema.user).values({ id: "owner", name: "Original", role: "admin", email: address });
+      await h.db.insert(schema.membership).values({ userId: "owner", workspaceId: "default", role: "admin" });
+      settings.MOBILE_IDENTITY = { profile: async () => ({ username: "handle", linkedProviders: [] }) };
+      const { mobile } = await import("./mobile");
+      const start = await mobile(new Request(authorize));
+      const redirect = new URL(start.headers.get("location")!);
+      expect(redirect.pathname).toBe("/api/identity/start");
+      const { finish, target } = await launch(redirect.searchParams.get("redirect")!);
+      expect((await finish("https://other.example")).status).toBe(403);
+      expect((await finish(host, "x".repeat(43))).status).toBe(400);
+      expect(issuer().hostedRedeem).not.toHaveBeenCalled();
+      const approved = await finish();
+      expect(approved.status).toBe(303);
+      const verifierValue = issuer().hostedRedeem!.mock.calls[0]![0].verifier;
+      expect(Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifierValue))).toString("base64url"))
+        .toBe(target.searchParams.get("challenge"));
+      expect(approved.headers.get("location")).toBe(authorize);
+      expect(approved.headers.get("set-cookie")).not.toContain("session_token");
+      const cookie = approved.headers.getSetCookie().find(c => c.startsWith("__Host-community-approval="))!.split(";")[0]!;
+      const consent = await mobile(new Request(authorize, { headers: { cookie } }));
+      expect(await consent.text()).toContain("handle · Original");
+      const allow = (url: string) => mobile(new Request(url, { method: "POST", body: "choice=allow",
+        headers: { origin: h.origin, cookie, "content-type": "application/x-www-form-urlencoded" } }));
+      expect((await allow(authorize.replace(state, "y".repeat(43)))).status).toBe(401);
+      const result = await allow(authorize);
+      expect(result.status).toBe(303);
+      expect((await allow(authorize)).status).toBe(401);
+      const token = await mobile(new Request(base + "/token", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client_id: client.id, redirect_uri: client.redirect, code_verifier: verifier,
+          code: new URL(result.headers.get("location")!).searchParams.get("code"), grant_type: "authorization_code" }) }));
+      const { access_token } = await token.json() as { access_token: string };
+      const headers = { authorization: "Bearer " + access_token };
+      const me = await mobile(new Request(base + "/me", { headers }));
+      expect(await me.json()).toEqual({ id: "owner", name: "Original", username: "handle", linkedProviders: [] });
+      expect((await mobile(new Request(base + "/admin", { headers }))).status).toBe(404);
+      expect(await h.db.select().from(schema.session)).toHaveLength(0);
+      expect(await h.db.select().from(schema.user)).toMatchObject([{ role: "admin", emailVerified: true }]);
+      expect(await h.db.select().from(schema.membership)).toMatchObject([{ role: "admin" }]);
+    });
+    it("returns a host session for a verified web login and rejects invalid redirects, collisions and wrong issuers", async () => {
+      const { hostedLogin } = await import("./hosted-login");
+      for (const redirect of ["//other.example", "/..//other.example", "/api/auth/sign-out", "/\\other.example"]) {
+        expect((await hostedLogin(new Request(h.origin + "/api/identity/start?redirect=" + encodeURIComponent(redirect)))).status).toBe(400);
+      }
+      const { finish } = await launch("/p/5?source=test");
+      issuer().hostedRedeem!.mockResolvedValueOnce({ issuer: "https://wrong.example", email: address, alias: "Alias", subject: "id" });
+      expect((await finish()).status).toBe(401);
+      const result = await finish();
+      expect(result.status).toBe(303);
+      expect(result.headers.get("set-cookie")).toContain("session_token");
+      expect(result.headers.get("location")).toBe(h.origin + "/p/5?source=test");
+      issuer().hostedRedeem!.mockResolvedValueOnce({ issuer: profile.identityOrigin, email: address, alias: "Other", subject: "other" });
+      expect((await finish()).status).toBe(409);
+      expect(await h.db.select().from(schema.user)).toHaveLength(1);
+    });
   });
   async function signedIn(issuer = profile.identityOrigin) {
     h.fetch.mockResolvedValueOnce(Response.json({}, { headers: { "set-cookie": "issuer=temporary" } }))

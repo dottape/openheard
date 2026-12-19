@@ -48,6 +48,19 @@ function CommunityForm({ onSuccess }: Props) {
     }
   }
 
+  if (profile.hostedLoginOrigin && mode !== "admin") {
+    const launch = () => {
+      const current = new URL(window.location.href);
+      const next = current.pathname === "/login" ? current.searchParams.get("redirect") || "/"
+        : current.pathname + current.search + current.hash;
+      window.location.assign("/api/identity/start?redirect=" + encodeURIComponent(next));
+    };
+    return <div className="flex flex-col gap-4 text-sm">
+      <Button full size="lg" type="button" onClick={launch}>Sign in with {profile.products[0].name}</Button>
+      <button type="button" className="text-xs text-muted-foreground hover:underline"
+        onClick={() => setMode("admin")}>Administrator access</button>
+    </div>;
+  }
   return (
     <form className="flex w-full flex-col gap-4 text-sm" onSubmit={submit}>
       <h1 className="text-center text-[22px] font-semibold">Sign in with {profile.products[0].name}</h1>

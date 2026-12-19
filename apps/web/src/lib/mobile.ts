@@ -2,7 +2,7 @@ import { configuredProviders, createAuth } from "@openheard/auth";
 import { createDb, membership, user, type Db } from "@openheard/db";
 import { profile } from "@openheard/db/community";
 import { env } from "@openheard/env/server";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, inArray } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 
@@ -37,8 +37,8 @@ const exchange = z.object({
 const prefix = "/api/mobile/v1";
 const reject = (status: number) => new Response(null, { status });
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-const secret = () => encode(crypto.getRandomValues(new Uint8Array(32)));
-async function digest(value: string) {
+export const secret = () => encode(crypto.getRandomValues(new Uint8Array(32)));
+export async function digest(value: string) {
   return encode(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
 // Bind both grant types to the original issuer, audience, client and board.
@@ -49,9 +49,30 @@ const escapeHTML = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&l
 async function member(db: Db, subject: string) {
   const [account] = await db.select({ id: user.id, name: user.name }).from(user)
     .innerJoin(membership, eq(membership.userId, user.id))
-    .where(and(eq(user.id, subject), eq(user.emailVerified, true), eq(user.role, "member"),
+    .where(and(eq(user.id, subject), eq(user.emailVerified, true), inArray(user.role, ["member", "admin"]),
       eq(membership.workspaceId, "default"))).limit(1);
   return account;
+}
+
+const approval = "__Host-community-approval";
+export async function beginMobileConsent(db: Db, target: URL, subject: string) {
+  const token = secret();
+  await db.insert(grant).values({ digest: await digest(token), kind: "code", registration: "consent",
+    subject, challenge: await digest(target.href), expires: Date.now() + 300_000 });
+  return approval + "=" + token + "; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300";
+}
+
+async function consentSubject(db: Db, request: Request) {
+  if (!profile.hostedLoginOrigin) {
+    const session = await createAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
+    return session?.user.id;
+  }
+  const token = (request.headers.get("cookie") ?? "").split(/;\s*/).find(v => v.startsWith(approval + "="))?.slice(approval.length + 1);
+  if (!opaque.safeParse(token).success) return;
+  const match = and(eq(grant.kind, "code"), eq(grant.registration, "consent"), eq(grant.digest, await digest(token!)),
+    eq(grant.challenge, await digest(request.url)), gt(grant.expires, Date.now()));
+  const [record] = request.method === "GET" ? await db.select().from(grant).where(match) : await db.delete(grant).where(match).returning();
+  return record?.subject;
 }
 
 async function authorize(request: Request, db: Db, clients: Client[]) {
@@ -63,20 +84,23 @@ async function authorize(request: Request, db: Db, clients: Client[]) {
   if (!c) return reject(400);
   const read = request.method === "GET";
   if (!read && request.headers.get("origin") !== url.origin) return reject(403);
-  const session = await createAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
-  if (!session) {
+  const id = await consentSubject(db, request);
+  if (!id) {
     if (!read) return reject(401);
-    const login = new URL("/login", url);
+    const login = new URL(profile.hostedLoginOrigin ? "/api/identity/start" : "/login", url);
     login.searchParams.set("redirect", url.pathname + url.search);
     return Response.redirect(login.toString(), 303);
   }
-  const account = await member(db, session.user.id);
+  const account = await member(db, id);
   if (!account) return reject(403);
   if (read) {
     const name = escapeHTML(c.name);
+    const details = await mobileProfile(account.id);
+    const handle = details?.username ? escapeHTML(details.username) : null;
+    const label = handle ? handle + " · " + escapeHTML(account.name) : escapeHTML(account.name);
     return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect ${name}</title><style>body{font:1.1rem/1.5 system-ui;margin:12vh auto;padding:1.5rem;max-width:28rem;color:#222;background:#faf9f5}button{font:inherit;padding:.6rem 1rem;margin:.5rem .3rem 0 0;border:1px solid;border-radius:.6rem}button:first-child{background:#222;color:white}</style>
-<main><h1>Connect ${name}?</h1><p>Signed in as <strong>${escapeHTML(account.name)}</strong>.</p>
+<main><h1>Connect ${name}?</h1><p>Signed in as <strong>${label}</strong>.</p>
 <p>Allow this app to read your profile and the ${escapeHTML(c.board)} board, vote, comment and submit public or private feedback for seven days. Only approve a sign-in you started.</p>
 <form method="post"><button name="choice" value="allow">Connect</button><button name="choice" value="deny">Cancel</button></form></main></html>`,
       { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" } });
@@ -92,7 +116,9 @@ async function authorize(request: Request, db: Db, clients: Client[]) {
   } else if (choice === "choice=deny") {
     callback.searchParams.set("error", "access_denied");
   } else return reject(400);
-  return new Response(null, { status: 303, headers: { location: callback.toString() } });
+  const headers = new Headers({ location: callback.toString() });
+  if (profile.hostedLoginOrigin) headers.set("set-cookie", approval + "=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+  return new Response(null, { status: 303, headers });
 }
 
 const provider = z.enum(["google", "apple"]);
@@ -110,6 +136,15 @@ type Identity = {
   redeem(input: z.infer<typeof exchange> & Pick<z.infer<typeof startInput>, "provider" | "intent">): Promise<unknown>;
 };
 const identity = () => (env as unknown as { MOBILE_IDENTITY?: Identity }).MOBILE_IDENTITY;
+
+async function mobileProfile(id: string) {
+  // A temporary issuer outage must not break an existing session.
+  const service = identity();
+  if (!service) return;
+  const details = z.object({ username: z.string().max(128).nullable(), linkedProviders: z.array(provider).max(2) });
+  const result = details.safeParse(await service.profile(id).catch(() => null));
+  return result.success ? result.data : undefined;
+}
 
 async function start(request: Request, clients: Client[], subjectId?: string) {
   const input = startInput.safeParse(await request.json().catch(() => null));
@@ -164,7 +199,7 @@ async function token(request: Request, db: Db, clients: Client[]) {
   return Response.json({ access_token: value, token_type: "Bearer", expires_in: seconds });
 }
 
-async function boundedRequest(request: Request, path: string) {
+export async function boundedRequest(request: Request, path: string) {
   if (request.method === "GET") return request;
   if (request.method !== "POST" || !request.body) return reject(405);
   const type = request.headers.get("content-type")?.split(";")[0]?.trim();
@@ -223,12 +258,8 @@ async function handle(raw: Request) {
   const account = await member(db, access.subject);
   if (!account) return reject(401);
   if (path === "/me" && !write) {
-    const service = identity();
-    if (!service) return Response.json(account);
-    // Temporary provider outages must not break an existing email session.
-    const extra = await service.profile(account.id).catch(() => null);
-    const details = z.object({ username: z.string().max(128).nullable(), linkedProviders: z.array(provider).max(2) }).safeParse(extra);
-    return Response.json(details.success ? { ...account, ...details.data } : account);
+    const extra = await mobileProfile(account.id);
+    return Response.json({ ...account, ...extra });
   }
   if (path === "/social/start" && write) return start(request, [c], account.id);
   if (write && !(await rateLimit("mobile:member:" + account.id, { max: 15, failClosed: true })).allowed) return reject(429);

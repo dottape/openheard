@@ -38,7 +38,7 @@ function id(value) {
 
 export function validate(p) {
   fields(p, ["host", "identityOrigin", "identityQuery", "rfcCount", "identityId", "signInPath",
-    "statsUrl", "analyticsPath", "products", "categories", "authProviders"]);
+    "statsUrl", "analyticsPath", "products", "categories", "authProviders"], ["hostedLoginOrigin"]);
   for (const key of ["host", "identityQuery", "identityId", "signInPath", "analyticsPath"])
     check(typeof p[key] === "string", key);
   check(/^(?:\?rfc=\d{4})?$/.test(p.identityQuery), "identityQuery");
@@ -51,6 +51,10 @@ export function validate(p) {
   https(p.statsUrl);
   const auth = p.authProviders;
   check(Array.isArray(auth) && auth.length && auth.every(key => methods.includes(key)), "authProviders");
+  if (p.hostedLoginOrigin !== undefined) {
+    check(auth.includes("community") && https(p.hostedLoginOrigin).origin === p.hostedLoginOrigin &&
+      p.hostedLoginOrigin !== "https://" + p.host, "hostedLoginOrigin");
+  }
   distinct(auth, "duplicate provider");
   check(!auth.includes("community") || auth.length === 1, "community identity must be exclusive");
 

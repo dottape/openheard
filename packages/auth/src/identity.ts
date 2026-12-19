@@ -63,7 +63,23 @@ async function exchange(service: IdentityService, request: Request, body: z.infe
   }
 }
 
-export function communityIdentity(db: Db, service?: IdentityService, delegated = false) {
+export async function verifiedMember(db: Db, id: string, email: string, alias: string) {
+  // Never join an account by matching its email. A conflict with an
+  // existing subject or mailbox requires an operator to investigate.
+  await db.insert(user).values({ id, email, name: alias, emailVerified: true, role: "member" }).onConflictDoNothing();
+  const [account] = await db.select().from(user).where(eq(user.id, id)).limit(1);
+  if (!account || account.email !== email) return null;
+  if (!account.emailVerified) {
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, id));
+    account.emailVerified = true;
+  }
+  await db.insert(membership).values({ workspaceId: "default", userId: id, role: "member" }).onConflictDoNothing();
+  return account;
+}
+
+export type HostedUser = { id: string; email: string; alias: string };
+
+export function communityIdentity(db: Db, service?: IdentityService, delegated = false, hosted?: HostedUser) {
   return {
     id: profile.identityId,
     endpoints: {
@@ -73,23 +89,17 @@ export function communityIdentity(db: Db, service?: IdentityService, delegated =
         if (!service) return new Response(null, { status: 503 });
         let subject;
         try {
-          subject = await exchange(service, ctx.request, ctx.body, delegated);
+          // Hosted identity is supplied only by the server after it redeems the code.
+          if (hosted && hosted.email !== ctx.body.email) return new Response(null, { status: 409 });
+          subject = hosted ?? await exchange(service, ctx.request, ctx.body, delegated);
         } catch {
           return new Response(null, { status: 503 });
         }
         if (subject instanceof Response) return subject;
         const { id, alias } = subject;
         const email = ctx.body.email;
-        // Never join an account by matching its email. A conflict with an
-        // existing subject or mailbox requires an operator to investigate.
-        await db.insert(user).values({ id, email, name: alias, emailVerified: true, role: "member" }).onConflictDoNothing();
-        const [account] = await db.select().from(user).where(eq(user.id, id)).limit(1);
-        if (!account || account.email !== email) return new Response(null, { status: 409 });
-        if (!account.emailVerified) {
-          await db.update(user).set({ emailVerified: true }).where(eq(user.id, id));
-          account.emailVerified = true;
-        }
-        await db.insert(membership).values({ workspaceId: "default", userId: id, role: "member" }).onConflictDoNothing();
+        const account = await verifiedMember(db, id, email, alias);
+        if (!account) return new Response(null, { status: 409 });
         const session = await ctx.context.internalAdapter.createSession(id);
         await setSessionCookie(ctx, { session, user: account });
         return ctx.json({ ok: true });
@@ -113,7 +123,7 @@ export function permittedAuthRoute(request: Request, origin: string, providers =
   }
   if (request.method !== "POST" || request.headers.get("origin") !== origin) return false;
   return path === "/sign-out" ||
-    (community && (path === profile.signInPath || path === "/sign-in/email")) ||
+    (community && ((!profile.hostedLoginOrigin && path === profile.signInPath) || path === "/sign-in/email")) ||
     (password && ["/sign-in/email", "/sign-up/email", "/request-password-reset", "/reset-password", "/send-verification-email"].includes(path)) ||
     (providers.includes("magic-link") && path === "/sign-in/magic-link") ||
     (providers.includes("google") && path === "/sign-in/social");

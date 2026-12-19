@@ -1,13 +1,16 @@
 import { profile } from "@openheard/db/community";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AuthForm } from "./auth-form";
 
 vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({children}: {children: ReactNode}) => children }));
 
 const original = profile.authProviders;
+const initialHost = profile.hostedLoginOrigin;
+beforeEach(() => { delete profile.hostedLoginOrigin; });
+afterEach(() => { if (initialHost) profile.hostedLoginOrigin = initialHost; else delete profile.hostedLoginOrigin; });
 afterEach(() => { Object.assign(profile, {authProviders: original}); });
 
 it.each([
@@ -21,4 +24,13 @@ it.each([
   const html = renderToStaticMarkup(createElement(AuthForm, {onSuccess() {}}));
   for (const label of visible) expect(html).toContain(label);
   for (const label of hidden) expect(html).not.toContain(label);
+});
+
+it("delegates the entire email flow to a configured hosted login", () => {
+  Object.assign(profile, {authProviders: ["community"], hostedLoginOrigin: "https://login.example"});
+  const html = renderToStaticMarkup(createElement(AuthForm, {onSuccess() {}}));
+  expect(html).toContain("Sign in with");
+  expect(html).not.toContain('type="email"');
+  expect(html).not.toContain("Send code");
+  expect(html).toContain("Administrator access");
 });
