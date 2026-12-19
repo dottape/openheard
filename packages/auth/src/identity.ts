@@ -7,8 +7,12 @@ import { createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { grantPattern } from "./hosted-session";
 
-export type IdentityService = { fetch(request: Request): Promise<Response> };
+export type IdentityService = {
+  fetch(request: Request): Promise<Response>;
+  communityActive?(input: { grantId: string; subject: string }): Promise<boolean>;
+};
 const issuer = profile.identityOrigin;
 // A custom identity endpoint must never replace the administrator password route.
 if (!/^\/sign-in\/[a-z0-9-]+$/.test(profile.signInPath) || ["/sign-in/email", "/sign-in/social", "/sign-in/magic-link"].includes(profile.signInPath)) {
@@ -77,7 +81,7 @@ export async function verifiedMember(db: Db, id: string, email: string, alias: s
   return account;
 }
 
-export type HostedUser = { id: string; email: string; alias: string };
+export type HostedUser = { id: string; email: string; alias: string; grantId?: string };
 
 export function communityIdentity(db: Db, service?: IdentityService, delegated = false, hosted?: HostedUser) {
   return {
@@ -87,6 +91,9 @@ export function communityIdentity(db: Db, service?: IdentityService, delegated =
         method: "POST", requireRequest: true, body: z.union([challenge, confirmation]),
       }, async (ctx) => {
         if (!service) return new Response(null, { status: 503 });
+        if (profile.hostedOAuthClientId && (!hosted?.grantId || !grantPattern.test(hosted.grantId))) {
+          return new Response(null, { status: 401 });
+        }
         let subject;
         try {
           // Hosted identity is supplied only by the server after it redeems the code.

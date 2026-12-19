@@ -10,7 +10,7 @@ const products = ["Garden", "Field", "Forest"].map(name => ({
   id: name.toLowerCase(), name, domain: name.toLowerCase() + ".example",
   logoWidth: 72, logoHeight: 72, background: "#111111", foreground: "#ffffff",
 }));
-const { hostedLoginOrigin, ...base } = profile;
+const { hostedLoginOrigin, hostedOAuthClientId, ...base } = profile;
 const single = { ...base, products:products.slice(0,1), categories:[], authProviders:["magic-link"] };
 
 test("only explicit providers, known category products and safe fields reach the build", () => {
@@ -84,4 +84,11 @@ for (const count of [1,2,3]) test("materialize, seed and publish with "+count+" 
   }
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mail_dispatch").get().n,count*2);
   db.close();
+});
+
+test("OAuth clients require an explicit hosted issuer and safe public ID", () => {
+  const client = { ...base, authProviders: ["community"], hostedOAuthClientId: "forum-web" };
+  assert.throws(() => validate(client));
+  validate({ ...client, hostedLoginOrigin: "https://login.example" });
+  assert.throws(() => validate({ ...client, hostedLoginOrigin: "https://login.example", hostedOAuthClientId: "x&y" }));
 });
