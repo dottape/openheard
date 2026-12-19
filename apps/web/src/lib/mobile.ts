@@ -6,6 +6,7 @@ import { and, eq, gt, inArray } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 
+import { consentCopy, isConsentLanguage, type ConsentLanguage } from "./mobile-consent";
 import { mobilePosts } from "./mobile-posts";
 import { rateLimit } from "./rate-limit";
 
@@ -55,8 +56,9 @@ async function member(db: Db, subject: string) {
 }
 
 const approval = "__Host-community-approval";
-export async function beginMobileConsent(db: Db, target: URL, subject: string) {
-  const token = secret();
+export async function beginMobileConsent(db: Db, target: URL, subject: string, language?: ConsentLanguage) {
+  // Hash the choice with the approval token, keeping the registered app URL unchanged.
+  const token = secret() + (language ? "." + language : "");
   await db.insert(grant).values({ digest: await digest(token), kind: "code", registration: "consent",
     subject, challenge: await digest(target.href), expires: Date.now() + 300_000 });
   return approval + "=" + token + "; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300";
@@ -65,14 +67,16 @@ export async function beginMobileConsent(db: Db, target: URL, subject: string) {
 async function consentSubject(db: Db, request: Request) {
   if (!profile.hostedLoginOrigin) {
     const session = await createAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
-    return session?.user.id;
+    return session ? { id: session.user.id } : undefined;
   }
   const token = (request.headers.get("cookie") ?? "").split(/;\s*/).find(v => v.startsWith(approval + "="))?.slice(approval.length + 1);
-  if (!opaque.safeParse(token).success) return;
-  const match = and(eq(grant.kind, "code"), eq(grant.registration, "consent"), eq(grant.digest, await digest(token!)),
+  if (!token) return;
+  const [nonce, language, ...extra] = token.split(".");
+  if (!opaque.safeParse(nonce).success || extra.length || (language !== undefined && !isConsentLanguage(language))) return;
+  const match = and(eq(grant.kind, "code"), eq(grant.registration, "consent"), eq(grant.digest, await digest(token)),
     eq(grant.challenge, await digest(request.url)), gt(grant.expires, Date.now()));
   const [record] = request.method === "GET" ? await db.select().from(grant).where(match) : await db.delete(grant).where(match).returning();
-  return record?.subject;
+  return record ? { id: record.subject, language } : undefined;
 }
 
 async function authorize(request: Request, db: Db, clients: Client[]) {
@@ -84,26 +88,27 @@ async function authorize(request: Request, db: Db, clients: Client[]) {
   if (!c) return reject(400);
   const read = request.method === "GET";
   if (!read && request.headers.get("origin") !== url.origin) return reject(403);
-  const id = await consentSubject(db, request);
-  if (!id) {
+  const approvalData = await consentSubject(db, request);
+  if (!approvalData) {
     if (!read) return reject(401);
     const login = new URL(profile.hostedLoginOrigin ? "/api/identity/start" : "/login", url);
     login.searchParams.set("redirect", url.pathname + url.search);
     return Response.redirect(login.toString(), 303);
   }
-  const account = await member(db, id);
+  const account = await member(db, approvalData.id);
   if (!account) return reject(403);
   if (read) {
+    const t = consentCopy(request, approvalData.language);
     const name = escapeHTML(c.name);
     const details = await mobileProfile(account.id);
     const handle = details?.username ? escapeHTML(details.username) : null;
     const label = handle ? handle + " · " + escapeHTML(account.name) : escapeHTML(account.name);
-    return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Connect ${name}</title><style>body{font:1.1rem/1.5 system-ui;margin:12vh auto;padding:1.5rem;max-width:28rem;color:#222;background:#faf9f5}button{font:inherit;padding:.6rem 1rem;margin:.5rem .3rem 0 0;border:1px solid;border-radius:.6rem}button:first-child{background:#222;color:white}</style>
-<main><h1>Connect ${name}?</h1><p>Signed in as <strong>${label}</strong>.</p>
-<p>Allow this app to read your profile and the ${escapeHTML(c.board)} board, vote, comment and submit public or private feedback for seven days. Only approve a sign-in you started.</p>
-<form method="post"><button name="choice" value="allow">Connect</button><button name="choice" value="deny">Cancel</button></form></main></html>`,
-      { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" } });
+    return new Response(`<!doctype html><html lang="${t.language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${t.question(name)}</title><style>body{font:1.1rem/1.5 system-ui;margin:12vh auto;padding:1.5rem;max-width:28rem;color:#222;background:#faf9f5}button{font:inherit;padding:.6rem 1rem;margin:.5rem .3rem 0 0;border:1px solid;border-radius:.6rem}button:first-child{background:#222;color:white}</style>
+<main><h1>${t.question(name)}</h1><p>${t.signedIn} <strong>${label}</strong>.</p>
+<p>${t.permissions(escapeHTML(c.board))}</p>
+<form method="post"><button name="choice" value="allow">${t.allow}</button><button name="choice" value="deny">${t.cancel}</button></form></main></html>`,
+      { headers: { "content-type": "text/html; charset=utf-8", "content-language": t.language, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" } });
   }
   const choice = await request.text();
   const callback = new URL(c.redirect);
