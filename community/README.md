@@ -96,3 +96,17 @@ and any OAuth credentials as Worker secrets at deployment.
 Run `node community/package.mjs` after building in the same checkout.
 The output includes the corresponding public source at /openheard-source.tar.gz.
 Keep the source link and license available to users of modified versions.
+
+### Optional native clients
+
+Enable only for a Community-only deployment with a verified identity service. The issuer must support a same-origin GET to `/api/community/identity` using its temporary session. It returns an exact `issuer`, stable `subject` and display `alias`. The bridge always ends the temporary session. No mobile app receives the issuer cookie, an administrator role or a mailbox.
+
+Apply `packages/db/mobile-grants.sql` and `packages/db/mobile-feedback.sql` to the Community database before activation. These are additive. Keep the existing scheduled event for expiry and deletion of private feedback after 90 days. Set `OPENHEARD_MOBILE_CLIENTS` at packaging time to an array of registrations like this one. Omit it to disable all mobile routes. Use a separate reverse-domain callback per installed client, an existing board in the default workspace, and a distinct client ID.
+
+```json
+[{"id":"reader-ios","name":"Reader for iOS","redirect":"org.example.reader.ios://oauth/callback","board":"ideas"}]
+```
+
+Open `/api/mobile/v1/authorize` in the system browser with an authorization code request, state, and an S256 challenge. The logged-in member must grant access. Redeem the code once within 90 seconds using a JSON POST to `/api/mobile/v1/token` with the matching client, exact redirect and verifier. Tokens expire after seven days. The native app sends a bearer token without cookies for profile, board, comment, vote, feedback and logout calls. Grants are bound to the issuer, host and registration. POST to `/logout` revokes the token. Removing a registration blocks the corresponding tokens. Invalidate those grants in the database before reusing a retired registration.
+
+Private submissions are stored only in `mobile_private_feedback`. Restrict inbox access to authorized operators. Do not copy bodies or tokens into analytics, notifications, logs or public issues. Apply the retention policy to any backups as well. A disabled API or missing inbox must never turn a private message into a post.

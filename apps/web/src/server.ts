@@ -70,6 +70,10 @@ export default {
 
 async function handle(request: Request, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/mobile/v1/")) {
+    const { mobile } = await import("./lib/mobile");
+    return mobile(request);
+  }
   const cache = getEdgeCache();
 
   if (
