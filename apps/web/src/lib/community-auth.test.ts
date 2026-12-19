@@ -31,6 +31,12 @@ function login(data: unknown = input) {
 }
 const originalProviders = profile.authProviders;
 const initialHost = profile.hostedLoginOrigin;
+const initialMode = profile.oauthOnly;
+beforeEach(() => { delete profile.oauthOnly; });
+afterEach(() => {
+  if (initialMode !== undefined) profile.oauthOnly = initialMode;
+  else delete profile.oauthOnly;
+});
 const initialClient = profile.hostedOAuthClientId;
 beforeEach(() => { delete profile.hostedOAuthClientId; });
 afterEach(() => {
@@ -260,8 +266,20 @@ describe("Delegated mobile client", () => {
       }));
       return { finish, target };
     }
+    it("blocks alternate sign-in and local signup for issuer-only deployments", async () => {
+      Object.assign(profile, { hostedOAuthClientId: "forum-web", oauthOnly: true });
+      for (const action of ["sign-in/email", "sign-up/email", "request-password-reset", profile.signInPath.slice(1)]) {
+        expect(permittedAuthRoute(request(action, {}), h.origin)).toBe(false);
+      }
+      expect(permittedAuthRoute(request("sign-out", {}), h.origin)).toBe(true);
+      const { mobile } = await import("./mobile");
+      expect((await mobile(new Request(authorize))).status).toBe(401);
+      const { hostedLogin } = await import("./hosted-login");
+      expect((await hostedLogin(new Request(h.origin + "/login?admin=1"))).headers.get("location")).toMatch(/^https:\/\/login\.example\/oauth\/authorize/);
+    });
     it("requires the registered issuer, state and verifier, then enforces the returned grant", async () => {
       profile.hostedOAuthClientId = "forum-web";
+      profile.oauthOnly = true;
       const service = Object.assign(issuer(), {
         communityExchange: vi.fn().mockResolvedValue({
           issuer: profile.identityOrigin, subject: "owner", email: address, alias: "Original", grantId: "grant-1",

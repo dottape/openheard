@@ -41,6 +41,7 @@ async function browser(cookie: Headers) {
   return response.json();
 }
 beforeEach(async () => {
+  delete profile.oauthOnly;
   Object.assign(profile, { authProviders: ["community"], hostedLoginOrigin: "https://auth.example", hostedOAuthClientId: "forum" });
   h.active.mockReset().mockResolvedValue(true);
   const client = createClient({ url: ":memory:" });
@@ -53,6 +54,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   delete profile.hostedOAuthClientId;
+  delete profile.oauthOnly;
   delete profile.hostedLoginOrigin;
   Object.assign(profile, original);
   Reflect.deleteProperty(env, "CACHE");
@@ -131,6 +133,11 @@ describe("hosted browser authorization", () => {
     const hosted = headers(await signIn(member));
     expect(await browser(hosted)).toBeNull();
     expect(h.active).toHaveBeenCalledOnce();
+    profile.oauthOnly = true;
+    expect(await browser(local)).toBeNull();
+    expect((await signIn(undefined, password)).headers.has("set-cookie")).toBe(false);
+    h.active.mockResolvedValue(true);
+    expect(await browser(hosted)).toMatchObject({ user: { role: "admin" } });
   });
   it("rejects a missing grant or the reserved password marker before issuing cookies", async () => {
     for (const grantId of [undefined, "admin:password"]) {

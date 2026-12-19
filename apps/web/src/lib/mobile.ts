@@ -273,6 +273,8 @@ async function handle(raw: Request) {
   if (request instanceof Response) return request;
   const db = createDb();
   const issued = /^Bearer (dt_[A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
+  // Strict deployments accept only scoped grants issued by the identity server.
+  if (profile.oauthOnly && !issued) return reject(401);
   if (!issued && path === "/authorize") return authorize(request, db, clients);
   if (url.search || request.headers.has("origin") || request.headers.has("cookie")) return reject(400);
   if (issued) return issuerResource(issued[1]!, request, path, db, clients);

@@ -1,3 +1,4 @@
+import { profile } from "@openheard/db/community";
 import type { Db } from "@openheard/db";
 import { verification } from "@openheard/db/schema/auth";
 import type { BetterAuthPlugin, Session } from "better-auth";
@@ -34,7 +35,7 @@ export function hostedSession(db: Db, clientId: string, service?: IdentityServic
           )).limit(1);
           let active = false;
           if (binding?.value === adminPassword) {
-            active = "role" in user && user.role === "admin";
+            active = !profile.oauthOnly && "role" in user && user.role === "admin";
           } else if (binding && grantPattern.test(binding.value)) {
             try {
               active = await service?.communityActive?.({ grantId: binding.value, subject: user.id }) === true;

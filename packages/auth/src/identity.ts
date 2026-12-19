@@ -120,6 +120,10 @@ export function permittedAuthRoute(request: Request, origin: string, providers =
   const url = new URL(request.url);
   if (url.origin !== origin || !url.pathname.startsWith("/api/auth/")) return false;
   const path = url.pathname.slice("/api/auth".length);
+  if (profile.oauthOnly) {
+    return (request.method === "GET" && path === "/get-session") ||
+      (request.method === "POST" && request.headers.get("origin") === origin && path === "/sign-out");
+  }
   const community = providers.includes("community");
   const password = providers.includes("password");
   if (request.method === "GET") {
