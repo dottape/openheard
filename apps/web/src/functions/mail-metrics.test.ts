@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { getMailMetrics } from "./mail-metrics";
 
+const last = profile.products.at(-1)!;
+
 let client: ReturnType<typeof createClient>;
 
 vi.mock("@openheard/db", async () => ({ ...(await import("@openheard/db/schema/index")), createDb: () => drizzle(client) }));
@@ -41,13 +43,13 @@ it("returns only aggregate event counts for the last 30 days", async () => {
   expect(await load()).toEqual([]);
   await client.executeMultiple(`
     INSERT INTO mail_events VALUES
-      ('a','${profile.primary.id}','bounced',unixepoch()),
-      ('b','${profile.secondary.id}','delivered',unixepoch()),
-      ('c','${profile.secondary.id}','delivered',unixepoch('now','-29 days')),
-      ('d','${profile.secondary.id}','delivered',unixepoch('now','-31 days'));
+      ('a','${profile.products[0].id}','bounced',unixepoch()),
+      ('b','${last.id}','delivered',unixepoch()),
+      ('c','${last.id}','delivered',unixepoch('now','-29 days')),
+      ('d','${last.id}','delivered',unixepoch('now','-31 days'));
   `);
-  expect(await load()).toEqual([
-    {product: profile.primary.id, kind: "bounced", total: 1},
-    {product: profile.secondary.id, kind: "delivered", total: 2},
-  ]);
+  expect(await load()).toEqual(expect.arrayContaining([
+    {product: profile.products[0].id, kind: "bounced", total: 1},
+    {product: last.id, kind: "delivered", total: 2},
+  ]));
 });

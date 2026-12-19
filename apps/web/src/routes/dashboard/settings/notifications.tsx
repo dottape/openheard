@@ -104,20 +104,28 @@ function DeliveryCounts({ rows }: { rows: Counts }) {
   const count = (product: Counts[number]["product"], kind: Counts[number]["kind"]) =>
     rows.find((row) => row.product === product && row.kind === kind)?.total ?? 0;
   return (
-    <table className="w-full text-right text-sm tabular-nums">
-      <caption className="sr-only">Email events by product in the last 30 days</caption>
-      <thead>
-        <tr><th scope="col" className="py-2 text-left">Event</th><th scope="col" className="px-2">{profile.primary.name}</th><th scope="col">{profile.secondary.name}</th></tr>
-      </thead>
-      <tbody>
-        {events.map(([kind, label]) => (
-          <tr key={kind} className="border-t">
-            <th scope="row" className="py-2 text-left font-normal">{label}</th>
-            <td className="px-2">{count(profile.primary.id, kind)}</td>
-            <td>{count(profile.secondary.id, kind)}</td>
+    <div className="overflow-x-auto">
+      <table className="w-full text-right text-sm tabular-nums">
+        <caption className="sr-only">Email events by product in the last 30 days</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="py-2 text-left">Event</th>
+            {profile.products.map(({ id, name }) => (
+              <th key={id} scope="col" className="px-2">{name}</th>
+            ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {events.map(([kind, label]) => (
+            <tr key={kind} className="border-t">
+              <th scope="row" className="py-2 text-left font-normal">{label}</th>
+              {profile.products.map(({ id }) => (
+                <td key={id} className="px-2">{count(id, kind)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

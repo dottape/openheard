@@ -28,7 +28,9 @@ const labels = {
   wait: ["Finish in the new window", "Completa l’accesso nella nuova finestra", "Terminez dans la nouvelle fenêtre", "Termina en la ventana nueva"],
   finish: ["This panel updates when you sign in.", "Il pannello si aggiorna dopo l’accesso.", "Ce panneau se met à jour après la connexion.", "Este panel se actualiza al iniciar sesión."],
   blocked: ["Window blocked or closed? Try again.", "Finestra bloccata o chiusa? Riprova.", "Fenêtre bloquée ou fermée ? Réessayez.", "¿Ventana bloqueada o cerrada? Vuelve a intentarlo."],
-  auth: [`To vote or post, sign in with ${profile.primary.name} in a separate window.`, `Per votare o scrivere, accedi con ${profile.primary.name} in una finestra separata.`, `Pour voter ou publier, connectez-vous à ${profile.primary.name} dans une fenêtre séparée.`, `Para votar o publicar, accede con ${profile.primary.name} en otra ventana.`],
+  auth: profile.authProviders.includes("community")
+    ? [`To vote or post, sign in with ${profile.products[0].name} in a separate window.`, `Per votare o scrivere, accedi con ${profile.products[0].name} in una finestra separata.`, `Pour voter ou publier, connectez-vous à ${profile.products[0].name} dans une fenêtre séparée.`, `Para votar o publicar, accede con ${profile.products[0].name} en otra ventana.`]
+    : ["Sign in using a separate window to vote or post.", "Per votare o scrivere, accedi in una finestra separata.", "Pour voter ou publier, connectez-vous dans une fenêtre séparée.", "Para votar o publicar, inicia sesión en otra ventana."],
   reopen: ["Reopen window", "Riapri la finestra", "Rouvrir la fenêtre", "Reabrir ventana"],
   continue: ["Continue", "Continua", "Continuer", "Continuar"],
   cancel: ["Not now", "Non ora", "Plus tard", "Ahora no"],

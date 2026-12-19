@@ -1,3 +1,4 @@
+import { senderFor } from "@openheard/db/community-mail";
 import { sendUpdate } from "./email";
 import { unsubLinks } from "./email-token";
 import { changelogEmail } from "./notify-email";
@@ -5,19 +6,22 @@ import { publications, releaseProduct } from "./products";
 import type { Publication } from "./mail-brand";
 
 const kinds = ["delivered", "bounced", "complained", "deferred", "failed", "rejected"];
-const domains = Object.fromEntries(publications.map(({ domain, id }) => ["news." + domain, id]));
+const senders = new Map(publications.map(product => [senderFor(product, "release"), product.id]));
 
 export async function collectDelivery(db: D1Database, messages: readonly {body: unknown}[]) {
   const events = [];
   for (const { body } of messages) {
-    const event = body as { type?: string; source?: { type: string; domain: keyof typeof domains }; payload?: { sender: string; eventId: string } };
+    const event = body as { type?: string; source?: { type: string; domain: string }; payload?: { sender: string; eventId: string } };
     const source = event?.source;
-    if (source?.type !== "email.sending" || !Object.hasOwn(domains, source.domain)) continue;
+    const sender = event?.payload?.sender;
+    if (source?.type !== "email.sending" || typeof sender !== "string" || sender.split("@")[1] !== source.domain) continue;
+    const product = senders.get(sender);
+    if (!product) continue;
     const kind = kinds.find((k) => event.type === "cf.email.sending.message." + k);
     const id = event.payload?.eventId;
-    if (!kind || typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id) || event.payload?.sender !== "updates@" + source.domain) continue;
+    if (!kind || typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) continue;
     events.push(db.prepare("INSERT OR IGNORE INTO mail_events(event_key,product,kind) VALUES (?,?,?)")
-      .bind("cf-" + id, domains[source.domain], kind));
+      .bind("cf-" + id, product, kind));
   }
   if (events.length) await db.batch(events);
 }

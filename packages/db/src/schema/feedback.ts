@@ -1,4 +1,3 @@
-import { profile } from "../community";
 import { relations, sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
@@ -326,7 +325,7 @@ export const changelogSubscriber = sqliteTable(
       .notNull()
       .references(() => workspace.id, { onDelete: "cascade" }),
     email: text("email").notNull(),
-    product: text("product", { enum: [profile.primary.id, profile.secondary.id, "both"] }).notNull().default("both"),
+    product: text("product").notNull().default("both"),
     pendingNonce: text("pending_nonce"),
     confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).default(now).notNull(),

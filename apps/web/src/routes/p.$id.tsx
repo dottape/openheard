@@ -1,3 +1,4 @@
+import { categoryBoard } from "@/lib/community-category";
 import { isRfcThread, RfcBody } from "@/components/rfc-body";
 import { ArrowLeftIcon, ArrowsMergeIcon, PaperclipIcon } from "@phosphor-icons/react";
 import { Link, createFileRoute, notFound, useLoaderData, useRouter } from "@tanstack/react-router";
@@ -65,6 +66,7 @@ type OptimisticComment = {
 
 function PostPage() {
   const p = Route.useLoaderData();
+  const boardName = categoryBoard(p.workspaceId, p.board).name;
   const root = useLoaderData({ from: "__root__" });
   const router = useRouter();
   const admin = root.user?.role === "admin";
@@ -157,7 +159,7 @@ function PostPage() {
         <dl className="flex flex-col">
           {[
             ["Status", current.label],
-            ["Board", p.board.name],
+            ["Board", boardName],
             ["Created", fullDate(p.createdAt)],
             ["Updated", since(p.updatedAt, p.renderedAt)],
           ].map(([k, v]) => (
@@ -210,7 +212,7 @@ function PostPage() {
     <Shell rail={rail}>
       <div className="flex items-center justify-between">
         <Link to="/" search={{ board: p.boardId }} className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground">
-          <ArrowLeftIcon className="size-3.5 text-faint" /> {p.board.name}
+          <ArrowLeftIcon className="size-3.5 text-faint" /> {boardName}
         </Link>
         {admin ? (
           <Link to="/dashboard/inbox" search={{ status: p.status, post: p.id }} className="text-xs text-faint hover:text-foreground">
@@ -234,7 +236,7 @@ function PostPage() {
           <h1 className="text-2xl font-semibold leading-[1.25] tracking-[-0.02em]">{p.title}</h1>
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <StatusChip status={p.status} />
-            <span className="text-faint">{p.board.name}</span>
+            <span className="text-faint">{boardName}</span>
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
               <Avatar name={p.author?.name ?? "?"} image={p.author?.image} size={18} />
               {p.author?.name ?? "someone"}

@@ -25,7 +25,7 @@ async function authSendEmail(to: string, subject: string, html: string, text: st
   try {
     if ((env as any).EMAIL) {
       const replyTo = (env as unknown as { EMAIL_REPLY_TO?: string }).EMAIL_REPLY_TO;
-await (env as any).EMAIL.send({ to, from: authFrom(), subject, html, text, ...(replyTo ? { replyTo } : {}) });
+      await (env as any).EMAIL.send({ to, from: authFrom(), subject, html, text, ...(replyTo ? { replyTo } : {}) });
     }
   } catch (err: any) {
     console.error("[auth] email send failed:", err.message ?? err);
@@ -37,9 +37,14 @@ await (env as any).EMAIL.send({ to, from: authFrom(), subject, html, text, ...(r
 // real login that spans the root domain.
 export const DEMO_COOKIE_PREFIX = "openheard-demo";
 
-// Only the isolated local bootstrap may create a password account.
-export function usesCommunityIdentity() {
-  return (env as unknown as { OPENHEARD_LOCAL?: string }).OPENHEARD_LOCAL !== "1" || Boolean((env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY);
+function localBootstrap() {
+  const local = env as unknown as { OPENHEARD_LOCAL?: string; COMMUNITY_IDENTITY?: IdentityService };
+  return local.OPENHEARD_LOCAL === "1" && !local.COMMUNITY_IDENTITY
+    && ["localhost", "127.0.0.1", "[::1]"].includes(new URL(env.BETTER_AUTH_URL).hostname);
+}
+
+export function configuredProviders(): typeof profile.authProviders {
+  return localBootstrap() && profile.authProviders.includes("community") ? ["password"] : profile.authProviders;
 }
 
 export function createAuth(opts?: { demo?: boolean }) {
@@ -55,8 +60,13 @@ export function createAuth(opts?: { demo?: boolean }) {
   const kvStore = (env as unknown as { CACHE?: KV }).CACHE;
 
   // The demo is one shared account; an Access identity never signs into it.
-  const federated = usesCommunityIdentity();
-  const access = opts?.demo || federated ? null : accessConfigFrom(env as unknown as { CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string });
+  const providers = configuredProviders();
+  const bootstrap = localBootstrap();
+  const federated = providers.includes("community");
+  const password = providers.includes("password");
+  const google = providers.includes("google") && googleId && googleSecret;
+  const magic = providers.includes("magic-link");
+  const access = opts?.demo || !bootstrap ? null : accessConfigFrom(env as unknown as { CF_ACCESS_TEAM_DOMAIN?: string; CF_ACCESS_AUD?: string });
 
   return betterAuth({
     database: drizzleAdapter(db, {
@@ -88,7 +98,8 @@ export function createAuth(opts?: { demo?: boolean }) {
       },
     },
     trustedOrigins: [env.BETTER_AUTH_URL, ...(raw ? [`https://*.${raw}`, `http://*.${raw}`, `http://*.${raw}:*`] : [])],
-    ...(googleId && googleSecret
+    account: { accountLinking: { enabled: false }, encryptOAuthTokens: true },
+    ...(google
       ? { socialProviders: { google: { clientId: googleId, clientSecret: googleSecret } } }
       : {}),
     // Password sign-ups get a verify link. Until it is clicked the address
@@ -106,8 +117,9 @@ export function createAuth(opts?: { demo?: boolean }) {
       },
     },
     emailAndPassword: {
-      enabled: true,
-      disableSignUp: federated,
+      enabled: federated || password,
+      disableSignUp: !password,
+      requireEmailVerification: password && !bootstrap,
       sendResetPassword: async ({ user, url }) => {
         await authSendEmail(
           user.email,
@@ -135,10 +147,10 @@ export function createAuth(opts?: { demo?: boolean }) {
       },
       user: {
         create: {
-          // Self-host: first account becomes admin. Cloud: always member.
+          // Only a loopback bootstrap can create the first administrator.
           before: async (u) => {
             if (federated) return false;
-            if (rootDomain) return { data: { ...u, role: "member" } };
+            if (!bootstrap || rootDomain) return { data: { ...u, role: "member" } };
             const existing = await db.select({ id: schema.user.id }).from(schema.user).limit(1);
             return { data: { ...u, role: existing.length === 0 ? "admin" : "member" } };
           },
@@ -148,7 +160,7 @@ export function createAuth(opts?: { demo?: boolean }) {
               await db.insert(workspace).values({ id: "default" }).onConflictDoNothing();
               await db.insert(status).values(DEFAULT_STATUSES.map((d, i) => ({ workspaceId: "default", ...d, position: i }))).onConflictDoNothing();
             }
-            const role = rootDomain
+            const role = !bootstrap || rootDomain
               ? "member" as const
               : (await db.select({ userId: membership.userId }).from(membership).where(eq(membership.workspaceId, "default")).limit(1)).length === 0
                 ? "admin" as const
@@ -165,8 +177,8 @@ export function createAuth(opts?: { demo?: boolean }) {
     baseURL: env.BETTER_AUTH_URL || undefined,
     plugins: [
       cloudflareAccess(access),
-      communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY),
-      magicLink({
+      ...(federated ? [communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY)] : []),
+      ...(magic ? [magicLink({
         sendMagicLink: async ({ email, url }, ctx?) => {
           let link = url;
           // Better Auth builds the link from baseURL (the apex). Rewrite the
@@ -186,7 +198,7 @@ export function createAuth(opts?: { demo?: boolean }) {
             `Sign in: ${link}`,
           );
         },
-      }),
+      })] : []),
       // Must stay last: it forwards cookies the plugins above set.
       tanstackStartCookies(),
     ],

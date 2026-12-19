@@ -2,23 +2,25 @@ import { profile } from "@openheard/db/community";
 import { describe, expect, it } from "vitest";
 import { changelogEmail, confirmSubscriptionEmail, statusChangeEmail } from "./notify-email";
 
+const last = profile.products.at(-1)!;
+
 const origin = "https://" + profile.host;
 const confirmUrl = origin + "/changelog/confirm?t=" + "a".repeat(265) + "&v=1";
 const unsubs = [{ url: origin + "/unsubscribe?t=sample", label: "Unsubscribe" }];
-const confirmation = confirmSubscriptionEmail({ workspaceName: profile.primary.name, product: "both", confirmUrl });
+const confirmation = confirmSubscriptionEmail({ workspaceName: profile.products[0].name, product: "both", confirmUrl });
 const release = changelogEmail({
-  product: profile.secondary.id, title: "Read a <booklet>", body: "Try it on your phone.",
+  product: last.id, title: "Read a <booklet>", body: "Try it on your phone.",
   entryUrl: origin + "/changelog", posts: [{ title: "Booklet", url: origin + "/p/1" }], unsubs,
 });
 const update = statusChangeEmail({
-  workspaceName: profile.primary.name, postTitle: "Cover art", postUrl: origin + "/p/2",
+  workspaceName: profile.products[0].name, postTitle: "Cover art", postUrl: origin + "/p/2",
   from: { label: "Planned", color: "#abc123" }, to: { label: "Shipped", color: "#abcdef" },
   note: "A & B", unsubs,
 });
 
 describe("Community email design", () => {
   it.each([confirmation, release, update])("renders a readable, self-contained $subject", ({ html, text }) => {
-    const brand = html.includes(`cid:${profile.primary.id}-logo`) ? profile.primary.name + " Community" : profile.secondary.name + " Community";
+    const brand = html.includes(`cid:${profile.products[0].id}-logo`) ? profile.products[0].name + " Community" : last.name + " Community";
     expect(html).toContain(brand);
     expect(text).toContain(brand);
     expect(html).toContain('lang="en"');
@@ -28,22 +30,23 @@ describe("Community email design", () => {
   });
 
   it("includes only the relevant embedded product marks and an accessible name", () => {
-    const primaryMark = `src="cid:${profile.primary.id}-logo" alt="${profile.primary.name}" width="${profile.primary.logoWidth}" height="${profile.primary.logoHeight}"`;
-    const secondaryMark = `src="cid:${profile.secondary.id}-logo" alt="${profile.secondary.name}" width="${profile.secondary.logoWidth}" height="${profile.secondary.logoHeight}"`;
+    const primaryMark = `src="cid:${profile.products[0].id}-logo" alt="${profile.products[0].name}" width="${profile.products[0].logoWidth}" height="${profile.products[0].logoHeight}"`;
+    const secondaryMark = `src="cid:${last.id}-logo" alt="${last.name}" width="${last.logoWidth}" height="${last.logoHeight}"`;
+    expect(confirmation.html.match(/<img /g)).toHaveLength(profile.products.length);
     expect(confirmation.html).toContain(primaryMark);
     expect(confirmation.html).toContain(secondaryMark);
     expect(release.html).toContain(secondaryMark);
-    expect(release.html).not.toContain(`cid:${profile.primary.id}-logo`);
-    expect(release.html).toContain(profile.secondary.background);
+    expect(release.html.match(/<img /g)).toHaveLength(1);
+    expect(release.html).toContain(last.background);
     expect(update.html).toContain(primaryMark);
-    expect(update.html).not.toContain(`cid:${profile.secondary.id}-logo`);
+    expect(update.html.match(/<img /g)).toHaveLength(1);
     const playerUpdate = statusChangeEmail({
-      product: profile.secondary.id, workspaceName: profile.primary.name, postTitle: "Open a file", postUrl: origin + "/p/5",
+      product: last.id, workspaceName: profile.products[0].name, postTitle: "Open a file", postUrl: origin + "/p/5",
       from: { label: "Open", color: "#abc123" }, to: { label: "Done", color: "#abc123" }, unsubs,
     });
     expect(playerUpdate.html).toContain(secondaryMark);
-    expect(playerUpdate.html).not.toContain(`cid:${profile.primary.id}-logo`);
-    expect(playerUpdate.text).toContain(profile.secondary.name);
+    expect(playerUpdate.html.match(/<img /g)).toHaveLength(1);
+    expect(playerUpdate.text).toContain(last.name);
   });
 
   it("provides an escaped, wrappable link for people who cannot use the button", () => {
@@ -61,7 +64,7 @@ describe("Community email design", () => {
       expect(mail.html).toContain(unsubs[0].url);
     }
     for (const body of [release.html, release.text]) {
-      expect(body).toContain(profile.secondary.name);
+      expect(body).toContain(last.name);
       expect(body).toContain(origin + "/changelog#updates");
       expect(body).toContain(origin + "/p/1");
     }

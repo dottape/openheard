@@ -1,0 +1,24 @@
+import { profile } from "@openheard/db/community";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, expect, it, vi } from "vitest";
+import { AuthForm } from "./auth-form";
+
+vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
+vi.mock("@tanstack/react-router", () => ({ Link: ({children}: {children: ReactNode}) => children }));
+
+const original = profile.authProviders;
+afterEach(() => { Object.assign(profile, {authProviders: original}); });
+
+it.each([
+  { providers: ["community"], visible: ["Send code", "Administrator access"], hidden: ["Google", "Forgot password?", "Create account", "Use an email link"] },
+  { providers: ["password"], visible: ["Forgot password?", "Create account"], hidden: ["Google", "Send code", "Use an email link"] },
+  { providers: ["magic-link"], visible: ["Email me a sign-in link"], hidden: ["Google", "Send code", "Password", "Create account"] },
+  { providers: ["google"], visible: ["Continue with Google"], hidden: ["Email", "Send code", "Password", "Create account"] },
+  { providers: ["google","password","magic-link"], visible: ["Continue with Google","Forgot password?","Create account","Use an email link"], hidden: ["Send code", "Administrator access"] },
+])("renders only the chosen methods for $providers", ({providers, visible, hidden}) => {
+  Object.assign(profile, {authProviders: providers});
+  const html = renderToStaticMarkup(createElement(AuthForm, {onSuccess() {}}));
+  for (const label of visible) expect(html).toContain(label);
+  for (const label of hidden) expect(html).not.toContain(label);
+});

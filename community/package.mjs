@@ -1,3 +1,5 @@
+import { senderFor } from "../packages/db/src/community-mail.ts";
+import { validate } from "./profile.mjs";
 import { profile } from "../packages/db/src/community.ts";
 // Run from the repository root after bun run build. Keep deploy secrets outside the build.
 import { lstatSync, readFileSync, cpSync, mkdirSync, rmSync, writeFileSync, mkdtempSync, readdirSync } from 'node:fs';
@@ -15,7 +17,18 @@ const resource = key => {
 };
 const worker = resource('WORKER');
 const bucket = resource('BUCKET');
-const identity = resource('IDENTITY');
+validate(profile);
+const authBindings = {};
+if (profile.authProviders.includes("community")) {
+  authBindings.COMMUNITY_IDENTITY = {type:"worker", worker:resource("IDENTITY")};
+}
+if (profile.authProviders.some(key => key === "password" || key === "magic-link")) {
+  const address = senderFor(profile.products[0], "confirmation");
+  authBindings.EMAIL = { type:"send-email", allowedSenderAddresses:[address] };
+  authBindings.EMAIL_FROM = {type:"text", value:address};
+  authBindings.EMAIL_FROM_NAME = {type:"text", value:profile.products[0].name};
+}
+const senders = stream => [...new Set(profile.products.map(p => senderFor(p,stream)))];
 const queue = resource('QUEUE');
 const userLimit = resource('USER_LIMIT');
 const ipLimit = resource('IP_LIMIT');
@@ -45,7 +58,10 @@ execFileSync('node_modules/.bun/'+esbuild+'/node_modules/esbuild/bin/esbuild',[
 const tmp = mkdtempSync(join(tmpdir(),'openheard-src-'));
 try {
   const files = execFileSync('git',['ls-files','-z']).toString().split('\0').filter(Boolean);
-  for(const file of files) {
+  const logoDir = "apps/web/src/assets/mail/";
+  const sourceFiles = files.filter(path => !path.startsWith(logoDir) || !path.endsWith(".png"));
+  for (const product of profile.products) sourceFiles.push(logoDir + product.id + ".png");
+  for(const file of sourceFiles) {
     if (/(^|\/)(\.env($|\.(?!example))|\.local\/|local\.db|\.dev.vars|\.cloudflare\/)/.test(file)) throw Error('Private file in source list');
     if (!lstatSync(file).isFile()) throw Error('Unexpected non-file in source list');
     cpSync(file,join(tmp,file));
@@ -63,9 +79,9 @@ const config={
   env:{
     DB:{type:'d1',id},CACHE:{type:'kv',id:kv},UPLOADS:{type:'r2',name:bucket,jurisdiction:'eu'},
     UPLOAD_USER_LIMIT:rate(userLimit),UPLOAD_IP_LIMIT:rate(ipLimit),
-    UPDATES_EMAIL:{type:'send-email',allowedSenderAddresses:[profile.primary,profile.secondary].map(p=>'updates@'+p.domain)},
-    NEWS_EMAIL:{type:'send-email',allowedSenderAddresses:[profile.primary,profile.secondary].map(p=>'updates@news.'+p.domain)},
-    COMMUNITY_IDENTITY:{type:'worker',worker:identity},MAIL_EVENT_QUEUE:text(queue),
+    UPDATES_EMAIL:{type:'send-email',allowedSenderAddresses:senders('confirmation')},
+    NEWS_EMAIL:{type:'send-email',allowedSenderAddresses:senders('release')},
+    ...authBindings,MAIL_EVENT_QUEUE:text(queue),
     BETTER_AUTH_URL:text(origin),ROOT_DOMAIN:text(''),OG_IMAGE_URL:text(profile.identityOrigin+'/social.png'),
     LEGAL_PRIVACY_URL:text(profile.identityOrigin+'/privacy/'),LEGAL_TERMS_URL:text(profile.identityOrigin+'/governance/'),
     SOURCE_URL:text(origin+'/openheard-source.tar.gz'),

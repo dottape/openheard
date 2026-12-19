@@ -1,4 +1,4 @@
-import { profile } from "@openheard/db/community";
+import { releasePrefixes } from "@/lib/products";
 import { Button } from "@openheard/ui/components/button";
 import { ArrowLeftIcon, ArrowSquareOutIcon, CheckCircleIcon, CircleDashedIcon, ImageIcon, PlusIcon, TrashIcon, XIcon } from "@phosphor-icons/react";
 import { createFileRoute, useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
@@ -183,7 +183,7 @@ function Editor({ entry, onClose }: { entry: Entry | null; onClose: () => void }
                 <ImageIcon className="size-3.5" /> Add cover
               </button>
             </div>
-            <p className="text-[13px] text-muted-foreground">Start the title with “{profile.primary.name} · ” or “{profile.secondary.name} · ” to email subscribers who chose that product.</p>
+            <p className="text-[13px] text-muted-foreground">Start the title with {releasePrefixes} to email subscribers who chose that product.</p>
             <input
               autoFocus={!entry}
               value={title}

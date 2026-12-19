@@ -21,6 +21,8 @@ import type { OpCtx } from "./context";
 import { mergePosts } from "./posts";
 import { Route } from "@/routes/api/v1/$";
 
+const last = profile.products.at(-1)!;
+
 const MIGRATIONS = new URL("../../../../../packages/db/migrations/", import.meta.url).pathname;
 
 let db: Db;
@@ -64,12 +66,12 @@ describe("publishing a changelog", () => {
   it("keeps untagged releases and edits to published entries out of the email queue", async () => {
     const first = await saveChangelog(ctx(), { title: "General news", publish: true });
     expect(first.announced).toBe(false);
-    const edit = await saveChangelog(ctx(), { id: first.id, title: profile.secondary.name + " · Later edit", publish: true });
+    const edit = await saveChangelog(ctx(), { id: first.id, title: last.name + " · Later edit", publish: true });
     expect(edit.announced).toBe(false);
   });
 
   it("ships 50 linked posts with a timeline row each and one announcement", async () => {
-    const r = await saveChangelog(ctx(), { title: profile.primary.name + " · Big release", postIds: ids(50), publish: true });
+    const r = await saveChangelog(ctx(), { title: profile.products[0].name + " · Big release", postIds: ids(50), publish: true });
     expect(r.shipped.sort()).toEqual(ids(50));
     expect(r.announced).toBe(true);
     const posts = await db.select().from(schema.post);
