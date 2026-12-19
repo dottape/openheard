@@ -340,6 +340,109 @@ describe("Delegated mobile client", () => {
     ]);
     expect(await h.db.select().from(schema.user)).toHaveLength(0);
   });
+  describe("issuer access tokens", () => {
+    const token = "dt_" + "t".repeat(43);
+    const claims = {
+      active: true, issuer: profile.identityOrigin, audience: h.origin, client_id: client.id,
+      subject: "owner", email: address, alias: "Alias", scope: "profile community:read community:write",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+    };
+    const introspect = vi.fn();
+    const details = { username: "test", linkedProviders: ["google"] };
+    let ip: string;
+    beforeEach(() => {
+      ip = "198.51.100." + ++addressIndex;
+      introspect.mockReset().mockResolvedValue(claims);
+      settings.MOBILE_IDENTITY = { introspect, profile: async () => details };
+    });
+    async function send(path: string, value?: unknown, headers: Record<string, string> = {}) {
+      const { mobile } = await import("./mobile");
+      return mobile(new Request(base + path, { method: value ? "POST" : "GET",
+        headers: { "content-type": "application/json", "cf-connecting-ip": ip, authorization: "Bearer " + token, ...headers },
+        body: value ? JSON.stringify(value) : undefined }));
+    }
+    it("rechecks the issuer on every request and never creates a local grant or web session", async () => {
+      const { sql } = await import("drizzle-orm");
+      const response = await send("/me");
+      expect(response.status).toBe(200);
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.json()).toEqual({ id: "owner", name: "Alias", ...details });
+      expect(introspect).toHaveBeenCalledWith(token);
+      introspect.mockResolvedValueOnce(null);
+      expect((await send("/me")).status).toBe(401);
+      expect(introspect).toHaveBeenCalledTimes(2);
+      expect(await h.db.all(sql.raw("SELECT * FROM mobile_grant"))).toHaveLength(0);
+      expect(await h.db.select().from(schema.session)).toHaveLength(0);
+      expect(await h.db.select().from(schema.user)).toMatchObject([{ role: "member", emailVerified: true }]);
+    });
+    it("rejects foreign, inactive, expired, malformed or insufficiently scoped claims before provisioning", async () => {
+      for (const extra of [{ issuer: "https://other.invalid" }, { audience: "https://other.invalid" }, { client_id: "other" },
+        { active: false }, { expires_at: Math.floor(Date.now() / 1000) }, { expires_at: "invalid" }, { subject: "" },
+        { scope: "profile community:read" }, { scope: claims.scope + " admin" }]) {
+        introspect.mockResolvedValueOnce({ ...claims, ...extra });
+        expect((await send("/me")).status).toBe(401);
+      }
+      introspect.mockRejectedValueOnce(new Error("issuer unavailable"));
+      expect((await send("/me")).status).toBe(503);
+      expect(await h.db.select().from(schema.user)).toHaveLength(0);
+    });
+    it("never uses a resource bearer for login, linking, local logout or browser requests", async () => {
+      for (const path of ["/token", "/social/start", "/logout", "/admin"]) {
+        expect((await send(path, {})).ok).toBe(false);
+      }
+      expect((await send("/authorize")).ok).toBe(false);
+      expect((await send("/me", undefined, { cookie: "session=browser" })).status).toBe(400);
+      expect((await send("/me", undefined, { authorization: "Bearer " + token + "x" })).status).toBe(401);
+      expect(introspect).not.toHaveBeenCalled();
+    });
+    it("keeps the existing subject and administrator role without granting access to internal notes", async () => {
+      await h.db.insert(schema.user).values({ id: "owner", name: "Original", role: "admin", email: address });
+      await h.db.insert(schema.membership).values({ userId: "owner", workspaceId: "default", role: "admin" });
+      await h.db.insert(schema.board).values(["ideas", "other"].map(id => ({ id, workspaceId: "default", name: id })));
+      await h.db.insert(schema.post).values([{ id: 8, workspaceId: "default", title: "Test", boardId: "ideas" },
+        { id: 9, workspaceId: "default", title: "Other", boardId: "other" }]);
+      await h.db.insert(schema.comment).values({ postId: 8, internal: true, body: "Secret note" });
+      expect(await (await send("/me")).json()).toEqual({ id: "owner", name: "Original", ...details });
+      const thread = await send("/posts/8");
+      expect(thread.status).toBe(200);
+      expect(await thread.text()).not.toContain("Secret note");
+      expect((await send("/posts/9")).status).toBe(404);
+      expect((await send("/posts/8/comments", { body: "Internal", internal: true })).status).toBe(400);
+      expect((await send("/posts/8/vote", { voted: "invalid" })).status).toBe(400);
+      expect((await send("/feedback", { title: "Test", body: "missing visibility" })).status).toBe(400);
+      expect(introspect).toHaveBeenCalledTimes(6);
+      expect(await h.db.select().from(schema.user)).toMatchObject([{ role: "admin", emailVerified: true }]);
+    });
+    it("authorizes only the registered board for private feedback, public posts, votes and comments", async () => {
+      const { sql } = await import("drizzle-orm");
+      const { seedStatuses } = await import("./status-db");
+      const migration = readFileSync(migrations + "../mobile-feedback.sql", "utf8");
+      for (const statement of migration.split(";").filter(v => v.trim())) await h.db.run(sql.raw(statement));
+      await seedStatuses(h.db, "default");
+      await h.db.insert(schema.board).values({ id: "ideas", workspaceId: "default", name: "Ideas" });
+      await h.db.insert(schema.post).values({ id: 8, workspaceId: "default", title: "Test", boardId: "ideas" });
+      expect((await send("/feedback", { visibility: "private", title: "Help", body: "Private" })).status).toBe(201);
+      expect((await send("/feedback", { visibility: "public", title: "Idea", body: "Public" })).status).toBe(201);
+      expect((await send("/posts/8/vote", { voted: true })).status).toBe(200);
+      expect((await send("/posts/8/comments", { body: "Reply" })).status).toBe(201);
+      const posts = await send("/posts");
+      expect(posts.status).toBe(200);
+      expect(await posts.text()).not.toContain("Private");
+      expect(await h.db.all(sql.raw("SELECT board_id,author_id FROM mobile_private_feedback")))
+        .toEqual([{ board_id: "ideas", author_id: "owner" }]);
+      expect(introspect).toHaveBeenCalledTimes(5);
+    });
+    it("refuses a matching email on another subject and a different email on the same subject", async () => {
+      await h.db.insert(schema.user).values({ id: "owner", name: "Original", role: "member", email: address });
+      for (const extra of [{ subject: "other" }, { email: "other@example.org" }]) {
+        introspect.mockResolvedValueOnce({ ...claims, ...extra });
+        expect((await send("/me")).status).toBe(409);
+      }
+      expect(await h.db.select().from(schema.user)).toMatchObject([{ id: "owner", emailVerified: false }]);
+    });
+  });
+
   it("only starts mobile links for the bearer subject, and exchanges an issuer response without exposing email", async () => {
     const { mobile } = await import("./mobile");
     const request = (path: string, value?: unknown, bearer?: string) => mobile(new Request(base + path, {

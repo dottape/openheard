@@ -1,4 +1,5 @@
 import { configuredProviders, createAuth } from "@openheard/auth";
+import { verifiedMember } from "@openheard/auth/identity";
 import { createDb, membership, user, type Db } from "@openheard/db";
 import { profile } from "@openheard/db/community";
 import { env } from "@openheard/env/server";
@@ -47,10 +48,10 @@ export async function digest(value: string) {
 const registration = (c: Client) => JSON.stringify([profile.identityOrigin, profile.host, c.id, c.redirect, c.board]);
 const escapeHTML = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-async function member(db: Db, subject: string) {
+async function member(db: Db, subject: string, email?: string) {
   const [account] = await db.select({ id: user.id, name: user.name }).from(user)
     .innerJoin(membership, eq(membership.userId, user.id))
-    .where(and(eq(user.id, subject), eq(user.emailVerified, true), inArray(user.role, ["member", "admin"]),
+    .where(and(eq(user.id, subject), email ? eq(user.email, email) : undefined, eq(user.emailVerified, true), inArray(user.role, ["member", "admin"]),
       eq(membership.workspaceId, "default"))).limit(1);
   return account;
 }
@@ -135,6 +136,7 @@ const subject = z.object({
   alias: z.string().min(1).max(128), email: z.string().trim().toLowerCase().max(254).email(),
 });
 type Identity = {
+  introspect(token: string): Promise<unknown>;
   providers(): Promise<unknown>;
   profile(subject: string): Promise<unknown>;
   start(input: z.infer<typeof startInput> & { subject?: string }): Promise<unknown>;
@@ -225,6 +227,34 @@ export async function boundedRequest(request: Request, path: string) {
   return new Request(request.url, { method: "POST", headers: request.headers, body: buffer.slice(0, length) });
 }
 
+const accessClaims = subject.extend({
+  active: z.literal(true), audience: z.string(), client_id: client.shape.id,
+  scope: z.literal("profile community:read community:write"), expires_at: z.number().int(),
+});
+
+async function issuerResource(token: string, request: Request, path: string, db: Db, clients: Client[]) {
+  // Keep the issuer bearer out of browser sessions, grant exchange and account management.
+  const allowed = request.method === "GET"
+    ? path === "/me" || /^\/posts(?:\/[1-9]\d{0,14})?$/.test(path)
+    : path === "/feedback" || /^\/posts\/[1-9]\d{0,14}\/(vote|comments)$/.test(path);
+  if (!allowed) return reject(403);
+  const service = identity();
+  if (!service) return reject(503);
+  // Revocation must take effect on the next request, even for an existing member.
+  const proof = accessClaims.safeParse(await service.introspect(token));
+  if (!proof.success || proof.data.audience !== "https://" + profile.host || proof.data.expires_at <= Date.now() / 1000) return reject(401);
+  const { subject: id, email, alias, client_id } = proof.data;
+  const c = clients.find(c => c.id === client_id);
+  if (!c) return reject(401);
+  let account = await member(db, id, email);
+  if (!account) {
+    if (!await verifiedMember(db, id, email, alias)) return reject(409);
+    account = await member(db, id, email);
+  }
+  if (!account) return reject(401);
+  return resource(request, path, db, account, c);
+}
+
 async function handle(raw: Request) {
   const url = new URL(raw.url);
   const config = (env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS;
@@ -242,8 +272,10 @@ async function handle(raw: Request) {
   const request = await boundedRequest(raw, path);
   if (request instanceof Response) return request;
   const db = createDb();
-  if (path === "/authorize") return authorize(request, db, clients);
+  const issued = /^Bearer (dt_[A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
+  if (!issued && path === "/authorize") return authorize(request, db, clients);
   if (url.search || request.headers.has("origin") || request.headers.has("cookie")) return reject(400);
+  if (issued) return issuerResource(issued[1]!, request, path, db, clients);
   if (path === "/token") return write ? token(request, db, clients) : reject(405);
   if (path === "/providers" && !write) {
     const list = await identity()?.providers();
@@ -262,11 +294,16 @@ async function handle(raw: Request) {
   }
   const account = await member(db, access.subject);
   if (!account) return reject(401);
+  if (path === "/social/start" && write) return start(request, [c], account.id);
+  return resource(request, path, db, account, c);
+}
+
+async function resource(request: Request, path: string, db: Db, account: { id: string; name: string }, c: Client) {
+  const write = request.method !== "GET";
   if (path === "/me" && !write) {
     const extra = await mobileProfile(account.id);
     return Response.json({ ...account, ...extra });
   }
-  if (path === "/social/start" && write) return start(request, [c], account.id);
   if (write && !(await rateLimit("mobile:member:" + account.id, { max: 15, failClosed: true })).allowed) return reject(429);
   return mobilePosts(request, path, db, account, c.board);
 }
