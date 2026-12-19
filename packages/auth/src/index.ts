@@ -45,7 +45,7 @@ function localBootstrap() {
 }
 
 export function configuredProviders(): typeof profile.authProviders {
-  return localBootstrap() && profile.authProviders.includes("community") ? ["password"] : profile.authProviders;
+  return !profile.oauthOnly && localBootstrap() && profile.authProviders.includes("community") ? ["password"] : profile.authProviders;
 }
 
 export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
@@ -120,7 +120,7 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
       },
     },
     emailAndPassword: {
-      enabled: federated || password,
+      enabled: !profile.oauthOnly && (federated || password),
       disableSignUp: !password,
       requireEmailVerification: password && !bootstrap,
       sendResetPassword: async ({ user, url }) => {
@@ -142,7 +142,7 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
         create: {
           before: async (session, ctx) => {
             if (!federated || ctx?.path === profile.signInPath) return;
-            if (ctx?.path !== "/sign-in/email" || opts?.demo) return false;
+            if (profile.oauthOnly || ctx?.path !== "/sign-in/email" || opts?.demo) return false;
             const [owner] = await db.select({ role: schema.user.role }).from(schema.user).where(eq(schema.user.id, session.userId)).limit(1);
             if (owner?.role !== "admin") return false;
           },

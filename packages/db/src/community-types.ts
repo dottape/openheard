@@ -27,6 +27,7 @@ export type CommunityProfile = {
   identityOrigin: string;
   hostedLoginOrigin?: string;
   hostedOAuthClientId?: string;
+  oauthOnly?: boolean;
   identityQuery: string;
   identityId: string;
   signInPath: string;

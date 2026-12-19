@@ -48,7 +48,7 @@ function CommunityForm({ onSuccess }: Props) {
     }
   }
 
-  if (profile.hostedLoginOrigin && mode !== "admin") {
+  if (profile.hostedLoginOrigin && (profile.oauthOnly || mode !== "admin")) {
     const launch = () => {
       const current = new URL(window.location.href);
       const next = current.pathname === "/login" ? current.searchParams.get("redirect") || "/"
@@ -57,8 +57,8 @@ function CommunityForm({ onSuccess }: Props) {
     };
     return <div className="flex flex-col gap-4 text-sm">
       <Button full size="lg" type="button" onClick={launch}>Sign in with {profile.products[0].name}</Button>
-      <button type="button" className="text-xs text-muted-foreground hover:underline"
-        onClick={() => setMode("admin")}>Administrator access</button>
+      {!profile.oauthOnly && <button type="button" className="text-xs text-muted-foreground hover:underline"
+        onClick={() => setMode("admin")}>Administrator access</button>}
     </div>;
   }
   return (

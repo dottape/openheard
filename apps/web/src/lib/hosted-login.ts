@@ -44,7 +44,7 @@ async function handle(request: Request) {
   if (url.pathname === "/api/identity/start" || url.pathname === "/login") {
     if (request.method !== "GET") return fail(405);
     const target = destination(url.searchParams.get("redirect") ?? "/", url.origin);
-    if (!target) return fail(400);
+    if (!target || (profile.oauthOnly && target.pathname === "/api/mobile/v1/authorize")) return fail(400);
     const state = secret();
     const verifier = secret();
     const login = new URL(client ? "/oauth/authorize" : "/login", host);
@@ -73,7 +73,7 @@ async function handle(request: Request) {
   if (!cookie || cookie[43] !== "." || cookie[87] !== ".") return fail(400);
   const state = cookie.slice(0, 43), verifier = cookie.slice(44, 87);
   const target = destination(decodeURIComponent(cookie.slice(88)), url.origin);
-  if (!target || !key.test(state) || !key.test(verifier)) return fail(400);
+  if (!target || (profile.oauthOnly && target.pathname === "/api/mobile/v1/authorize") || !key.test(state) || !key.test(verifier)) return fail(400);
   const service = (env as unknown as { COMMUNITY_IDENTITY: Issuer }).COMMUNITY_IDENTITY;
   const clear = flow + "=; Path=/; Secure; HttpOnly; Max-Age=0; SameSite=" + (client ? "Lax" : "None");
   let language: Parameters<typeof beginMobileConsent>[3];

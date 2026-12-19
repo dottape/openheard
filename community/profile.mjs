@@ -38,7 +38,7 @@ function id(value) {
 
 export function validate(p) {
   fields(p, ["host", "identityOrigin", "identityQuery", "rfcCount", "identityId", "signInPath",
-    "statsUrl", "analyticsPath", "products", "categories", "authProviders"], ["hostedLoginOrigin", "hostedOAuthClientId"]);
+    "statsUrl", "analyticsPath", "products", "categories", "authProviders"], ["hostedLoginOrigin", "hostedOAuthClientId", "oauthOnly"]);
   for (const key of ["host", "identityQuery", "identityId", "signInPath", "analyticsPath"])
     check(typeof p[key] === "string", key);
   check(/^(?:\?rfc=\d{4})?$/.test(p.identityQuery), "identityQuery");
@@ -58,6 +58,9 @@ export function validate(p) {
   if (p.hostedOAuthClientId !== undefined) {
     check(Boolean(p.hostedLoginOrigin) && typeof p.hostedOAuthClientId === "string" &&
       /^[A-Za-z0-9._~-]{1,128}$/.test(p.hostedOAuthClientId), "hostedOAuthClientId");
+  }
+  if (p.oauthOnly !== undefined) {
+    check(typeof p.oauthOnly === "boolean" && (!p.oauthOnly || Boolean(p.hostedOAuthClientId)), "oauthOnly");
   }
   distinct(auth, "duplicate provider");
   check(!auth.includes("community") || auth.length === 1, "community identity must be exclusive");

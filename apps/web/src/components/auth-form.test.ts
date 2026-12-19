@@ -9,6 +9,12 @@ vi.mock("@tanstack/react-router", () => ({ Link: ({children}: {children: ReactNo
 
 const original = profile.authProviders;
 const initialHost = profile.hostedLoginOrigin;
+const initialMode = profile.oauthOnly;
+beforeEach(() => { delete profile.oauthOnly; });
+afterEach(() => {
+  if (initialMode !== undefined) profile.oauthOnly = initialMode;
+  else delete profile.oauthOnly;
+});
 beforeEach(() => { delete profile.hostedLoginOrigin; });
 afterEach(() => { if (initialHost) profile.hostedLoginOrigin = initialHost; else delete profile.hostedLoginOrigin; });
 afterEach(() => { Object.assign(profile, {authProviders: original}); });
@@ -33,4 +39,11 @@ it("delegates the entire email flow to a configured hosted login", () => {
   expect(html).not.toContain('type="email"');
   expect(html).not.toContain("Send code");
   expect(html).toContain("Administrator access");
+});
+
+it("offers only the hosted action in OAuth-only mode", () => {
+  Object.assign(profile, {authProviders: ["community"], hostedLoginOrigin: "https://login.example", oauthOnly: true});
+  const html = renderToStaticMarkup(createElement(AuthForm, {onSuccess() {}}));
+  expect(html).toContain("Sign in with");
+  expect(html).not.toMatch(/Administrator access|Create account|<form|<input/);
 });

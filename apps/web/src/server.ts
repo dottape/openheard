@@ -72,7 +72,7 @@ export default {
 async function handle(request: Request, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if ((profile.hostedOAuthClientId && url.pathname === "/account/return") || url.pathname.startsWith("/api/identity/") ||
-      (profile.hostedLoginOrigin && url.pathname === "/login" && url.searchParams.get("admin") !== "1" && (profile.hostedOAuthClientId || !hasSessionCookie(request)))) {
+      (profile.hostedLoginOrigin && url.pathname === "/login" && (profile.oauthOnly || url.searchParams.get("admin") !== "1") && (profile.hostedOAuthClientId || !hasSessionCookie(request)))) {
     const { hostedLogin } = await import("./lib/hosted-login");
     return hostedLogin(request);
   }
