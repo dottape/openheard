@@ -269,9 +269,9 @@ describe("Delegated mobile client", () => {
     it("blocks alternate sign-in and local signup for issuer-only deployments", async () => {
       Object.assign(profile, { hostedOAuthClientId: "forum-web", oauthOnly: true });
       for (const action of ["sign-in/email", "sign-up/email", "request-password-reset", profile.signInPath.slice(1)]) {
-        expect(permittedAuthRoute(request(action), h.origin)).toBe(false);
+        expect(permittedAuthRoute(request(action, {}), h.origin)).toBe(false);
       }
-      expect(permittedAuthRoute(request("sign-out"), h.origin)).toBe(true);
+      expect(permittedAuthRoute(request("sign-out", {}), h.origin)).toBe(true);
       const { mobile } = await import("./mobile");
       expect((await mobile(new Request(authorize))).status).toBe(401);
       const { hostedLogin } = await import("./hosted-login");
