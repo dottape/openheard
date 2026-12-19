@@ -31,6 +31,12 @@ function login(data: unknown = input) {
 }
 const originalProviders = profile.authProviders;
 const initialHost = profile.hostedLoginOrigin;
+const initialClient = profile.hostedOAuthClientId;
+beforeEach(() => { delete profile.hostedOAuthClientId; });
+afterEach(() => {
+  if (initialClient) profile.hostedOAuthClientId = initialClient;
+  else delete profile.hostedOAuthClientId;
+});
 beforeEach(() => { delete profile.hostedLoginOrigin; });
 afterEach(() => { if (initialHost) profile.hostedLoginOrigin = initialHost; else delete profile.hostedLoginOrigin; });
 afterEach(() => { Object.assign(profile, { authProviders: originalProviders }); });
@@ -254,6 +260,46 @@ describe("Delegated mobile client", () => {
       }));
       return { finish, target };
     }
+    it("requires the registered issuer, state and verifier, then enforces the returned grant", async () => {
+      profile.hostedOAuthClientId = "forum-web";
+      const service = Object.assign(issuer(), {
+        communityExchange: vi.fn().mockResolvedValue({
+          issuer: profile.identityOrigin, subject: "owner", email: address, alias: "Original", grantId: "grant-1",
+        }),
+        communityActive: vi.fn().mockResolvedValue(true),
+      });
+      const { hostedLogin } = await import("./hosted-login");
+      const { finish, target } = await launch("/roadmap");
+      expect(target.pathname).toBe("/oauth/authorize");
+      expect(target.searchParams.get("scope")).toBe("profile");
+      expect(target.searchParams.get("client_id")).toBe("forum-web");
+      expect(target.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(target.searchParams.get("redirect_uri")).toBe(h.origin + "/account/return");
+      expect((await finish()).status).toBe(404);
+      const start = await hostedLogin(new Request(h.origin + "/login?redirect=/roadmap"));
+      const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+      const auth = new URL(start.headers.get("location")!);
+      const state = auth.searchParams.get("state")!;
+      const back = (iss = host, value = state, suffix = "") => hostedLogin(new Request(h.origin +
+        "/account/return?" + new URLSearchParams({ code, state: value, iss }) + suffix,
+        { headers: { cookie, "cf-connecting-ip": "192.0.2.9" } }));
+      expect((await back("https://other.example")).status).toBe(400);
+      expect((await back(host, "invalid")).status).toBe(400);
+      expect((await back(host, state, "&code=x")).status).toBe(400);
+      expect(service.communityExchange).not.toHaveBeenCalled();
+      const response = await back();
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toBe(h.origin + "/roadmap");
+      const verifier = service.communityExchange.mock.calls[0]![0].verifier;
+      expect(await (await import("./mobile")).digest(verifier)).toEqual(auth.searchParams.get("code_challenge"));
+      const browser = response.headers.getSetCookie().map(c => c.split(";")[0]).join("; ");
+      expect(browser).not.toContain("grant-1");
+      const session = () => createAuth().api.getSession({ headers: new Headers({ cookie: browser }) });
+      expect((await session())?.user.id).toBe("owner");
+      service.communityActive.mockResolvedValue(false);
+      expect(await session()).toBeNull();
+      expect(service.hostedRedeem).not.toHaveBeenCalled();
+    });
     it("binds a supported language to the approval without changing the app request", async () => {
       const { mobile } = await import("./mobile");
       const { finish } = await launch(authorize.slice(h.origin.length));
