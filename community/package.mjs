@@ -82,6 +82,7 @@ const config={
     UPDATES_EMAIL:{type:'send-email',allowedSenderAddresses:senders('confirmation')},
     NEWS_EMAIL:{type:'send-email',allowedSenderAddresses:senders('release')},
     ...authBindings,MAIL_EVENT_QUEUE:text(queue),
+    ...(process.env.OPENHEARD_MOBILE_CLIENTS ? { MOBILE_CLIENTS: text(process.env.OPENHEARD_MOBILE_CLIENTS) } : {}),
     BETTER_AUTH_URL:text(origin),ROOT_DOMAIN:text(''),OG_IMAGE_URL:text(profile.identityOrigin+'/social.png'),
     LEGAL_PRIVACY_URL:text(profile.identityOrigin+'/privacy/'),LEGAL_TERMS_URL:text(profile.identityOrigin+'/governance/'),
     SOURCE_URL:text(origin+'/openheard-source.tar.gz'),

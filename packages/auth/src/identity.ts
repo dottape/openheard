@@ -27,15 +27,16 @@ const identityResponse = z.object({ user: z.object({ id: z.string().regex(/^[a-z
 // Only call the trusted Worker binding. Never copy a browser session into the
 // issuer, or send an issuer cookie back to the browser. The temporary issuer
 // session identifies the subject, not the email address or any supplied role.
-async function exchange(service: IdentityService, request: Request, body: z.infer<typeof confirmation> | z.infer<typeof challenge>) {
-  async function call(action: "code" | "verify" | "thread" | "logout", cookie?: string) {
+async function exchange(service: IdentityService, request: Request, body: z.infer<typeof confirmation> | z.infer<typeof challenge>, delegated: boolean) {
+  async function call(action: "code" | "verify" | "thread" | "identity" | "logout", cookie?: string) {
     const headers = new Headers({ origin: issuer, "content-type": "application/json" });
     if (cookie) headers.set("cookie", cookie);
     const ip = request.headers.get("cf-connecting-ip");
     if (ip) headers.set("cf-connecting-ip", ip);
+    const read = action === "thread" || action === "identity";
     return service.fetch(new Request(issuer + "/api/community/" + action + profile.identityQuery, {
-      method: action === "thread" ? "GET" : "POST", headers, redirect: "manual",
-      body: action === "thread" ? undefined : JSON.stringify(action === "logout" ? {} : body),
+      method: read ? "GET" : "POST", headers, redirect: "manual",
+      body: read ? undefined : JSON.stringify(action === "logout" ? {} : body),
     }));
   }
   const verify = "code" in body;
@@ -45,6 +46,14 @@ async function exchange(service: IdentityService, request: Request, body: z.infe
   const cookie = response.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
   if (!cookie) return new Response(null, { status: 401 });
   try {
+    if (delegated) {
+      const response = await call("identity", cookie);
+      if (!response.ok) return new Response(null, { status: 503 });
+      const { subject, alias } = z.object({
+        issuer: z.literal(issuer), subject: identityResponse.shape.user.shape.id, alias: identityResponse.shape.user.shape.alias,
+      }).parse(await response.json());
+      return { id: subject, alias };
+    }
     const thread = await call("thread", cookie);
     if (!thread.ok) return new Response(null, { status: 503 });
     return identityResponse.parse(await thread.json()).user;
@@ -54,7 +63,7 @@ async function exchange(service: IdentityService, request: Request, body: z.infe
   }
 }
 
-export function communityIdentity(db: Db, service?: IdentityService) {
+export function communityIdentity(db: Db, service?: IdentityService, delegated = false) {
   return {
     id: profile.identityId,
     endpoints: {
@@ -64,7 +73,7 @@ export function communityIdentity(db: Db, service?: IdentityService) {
         if (!service) return new Response(null, { status: 503 });
         let subject;
         try {
-          subject = await exchange(service, ctx.request, ctx.body);
+          subject = await exchange(service, ctx.request, ctx.body, delegated);
         } catch {
           return new Response(null, { status: 503 });
         }

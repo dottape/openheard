@@ -196,3 +196,88 @@ describe("selected authentication providers", () => {
     }
   });
 });
+
+describe("Delegated mobile client", () => {
+  const client = { id: "reader-ios", redirect: "org.example.reader.ios://oauth/callback", board: "ideas", name: "Reader" };
+  const host = profile.host;
+  const categories = profile.categories;
+  const settings = env as unknown as { MOBILE_CLIENTS?: string };
+  const verifier = "a".repeat(43);
+  const state = "s".repeat(43);
+  const base = h.origin + "/api/mobile/v1";
+  let authorize: string;
+  beforeEach(async () => {
+    Object.assign(profile, { host: new URL(h.origin).host, categories: [
+      { id: "ideas", name: "Ideas", link: "https://example.test/" }, { id: "support", name: "Support" },
+    ] });
+    settings.MOBILE_CLIENTS = JSON.stringify([client]);
+    const migration = readFileSync(migrations + "../mobile-grants.sql", "utf8");
+    const { sql } = await import("drizzle-orm");
+    for (const statement of migration.split(";").filter(v => v.trim())) await h.db.run(sql.raw(statement));
+    const hash = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
+    authorize = base + "/authorize?" + new URLSearchParams({ client_id: client.id, redirect_uri: client.redirect,
+      code_challenge_method: "S256", code_challenge: hash, response_type: "code", state });
+  });
+  afterEach(() => {
+    delete settings.MOBILE_CLIENTS;
+    Object.assign(profile, { host, categories });
+  });
+  async function signedIn(issuer = profile.identityOrigin) {
+    h.fetch.mockResolvedValueOnce(Response.json({}, { headers: { "set-cookie": "issuer=temporary" } }))
+      .mockResolvedValueOnce(Response.json({ issuer, subject: "network-subject", alias: "A & B" }))
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    return login();
+  }
+  it("fails closed on a different issuer, and still logs out the bridge", async () => {
+    expect((await signedIn("https://other.example")).status).toBe(503);
+    expect(h.fetch.mock.calls.map(([r]) => new URL(r.url).pathname)).toEqual([
+      "/api/community/verify", "/api/community/identity", "/api/community/logout",
+    ]);
+    expect(await h.db.select().from(schema.user)).toHaveLength(0);
+  });
+  it("requires consent, exact redirect and S256, consumes a code once and revokes bearer access", async () => {
+    const { mobile } = await import("./mobile");
+    const run = (url: string, init?: RequestInit) => mobile(new Request(url, init));
+    const start = await run(authorize);
+    expect(start.status).toBe(303);
+    expect(new URL(start.headers.get("location")!).searchParams.get("redirect")).toBe(authorize.slice(h.origin.length));
+    expect(start.headers.get("cache-control")).toContain("no-store");
+    expect((await run(authorize.replace("S256", "plain"))).status).toBe(400);
+    expect((await run(authorize.replace("reader.ios", "malicious.ios"))).status).toBe(400);
+    expect((await run(authorize + "&state=duplicate")).status).toBe(400);
+    const login = await signedIn();
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const consent = await run(authorize, { headers: { cookie } });
+    expect(consent.status).toBe(200);
+    expect(await consent.text()).toContain("A &amp; B");
+    const decide = (choice: string, origin = h.origin) => run(authorize, { method: "POST",
+      headers: { cookie, origin, "content-type": "application/x-www-form-urlencoded" }, body: "choice=" + choice });
+    expect((await decide("allow", "https://other.example")).status).toBe(403);
+    expect((await decide("deny")).headers.get("location")).toContain("error=access_denied");
+    const approved = await decide("allow");
+    expect(approved.status).toBe(303);
+    const location = new URL(approved.headers.get("location")!);
+    expect(location.href.split("?")[0]).toBe(client.redirect);
+    expect(location.searchParams.get("state")).toBe(state);
+    const redeem = (code_verifier: string) => run(base + "/token", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: client.id, redirect_uri: client.redirect, code_verifier,
+        code: location.searchParams.get("code"), grant_type: "authorization_code" }),
+    });
+    expect((await redeem("b".repeat(43))).status).toBe(400);
+    const exchanges = await Promise.all([redeem(verifier), redeem(verifier)]);
+    expect(exchanges.map(r => r.status).sort()).toEqual([200, 400]);
+    const { access_token } = await exchanges.find(r => r.ok)!.json() as { access_token: string };
+    const headers = { authorization: "Bearer " + access_token, "content-type": "application/json" };
+    const me = () => run(base + "/me", { headers });
+    expect((await run(base + "/me", { headers: { cookie } })).status).toBe(400);
+    expect(await (await me()).json()).toEqual({ id: "network-subject", name: "A & B" });
+    settings.MOBILE_CLIENTS = JSON.stringify([{ ...client, board: "support" }]);
+    expect((await me()).status).toBe(401);
+    settings.MOBILE_CLIENTS = JSON.stringify([client]);
+    expect((await run(base + "/logout", { method: "POST", headers, body: "{}" })).status).toBe(204);
+    expect((await me()).status).toBe(401);
+    delete settings.MOBILE_CLIENTS;
+    expect((await run(authorize)).status).toBe(404);
+  });
+});

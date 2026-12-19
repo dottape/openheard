@@ -208,19 +208,25 @@ export function downvoteFields(userId?: string) {
   };
 }
 
-// A vote by the authenticated actor. Explicit upvote requests from the MCP
-// API stay idempotent. Clearing an upvote never removes a downvote.
-export async function setVote(ctx: OpCtx, postId: number, userId: string, want?: boolean, direction: "up" | "down" = "up") {
-  const { db } = ctx;
-  if (needActor(ctx, "Voting").id !== userId) throw new OpError("Cannot vote for another user", 403);
-  const target = direction === "up" ? vote : downvote;
-  const opposite = direction === "up" ? downvote : vote;
-  const visible = and(
-    eq(post.workspaceId, ctx.workspace.id), eq(post.id, postId), sql`${post.mergedIntoId} IS NULL`,
+// Board-scoped clients must apply the same filter to reads and transactional writes.
+export function visiblePost(ctx: OpCtx, postId?: number, boardId?: string) {
+  return and(
+    eq(post.workspaceId, ctx.workspace.id), postId === undefined ? undefined : eq(post.id, postId),
+    boardId === undefined ? undefined : eq(post.boardId, boardId), sql`${post.mergedIntoId} IS NULL`,
     ctx.workspace.requireApproval ? sql`NOT EXISTS (
       SELECT 1 FROM status s WHERE s.workspace_id = ${post.workspaceId} AND s.key = ${post.status} AND s.kind = 'review'
     )` : undefined,
   );
+}
+
+// A vote by the authenticated actor. Explicit upvote requests from the MCP
+// API stay idempotent. Clearing an upvote never removes a downvote.
+export async function setVote(ctx: OpCtx, postId: number, userId: string, want?: boolean, direction: "up" | "down" = "up", boardId?: string) {
+  const { db } = ctx;
+  if (needActor(ctx, "Voting").id !== userId) throw new OpError("Cannot vote for another user", 403);
+  const target = direction === "up" ? vote : downvote;
+  const opposite = direction === "up" ? downvote : vote;
+  const visible = visiblePost(ctx, postId, boardId);
   const eligible = db.select({ id: post.id }).from(post).where(visible);
   const mine = (table: typeof vote | typeof downvote) => and(inArray(table.postId, eligible), eq(table.userId, userId));
   const [current] = await db.select({ id: target.postId }).from(target).where(mine(target));

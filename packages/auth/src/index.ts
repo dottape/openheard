@@ -177,7 +177,8 @@ export function createAuth(opts?: { demo?: boolean }) {
     baseURL: env.BETTER_AUTH_URL || undefined,
     plugins: [
       cloudflareAccess(access),
-      ...(federated ? [communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY)] : []),
+      ...(federated ? [communityIdentity(db, (env as unknown as { COMMUNITY_IDENTITY?: IdentityService }).COMMUNITY_IDENTITY,
+        Boolean((env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS))] : []),
       ...(magic ? [magicLink({
         sendMagicLink: async ({ email, url }, ctx?) => {
           let link = url;
