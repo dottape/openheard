@@ -51,3 +51,43 @@ test('renamed and absent RFC categories preserve the aggregate without exposing 
   assert.deepEqual(noRfc.rfc, {posts:0, comments:0, votes:0, downvotes:0});
   assert.equal(summary(groups, 0, new Date(), []).posts, 0);
 });
+
+test('daily membership checks release rounded counts only and never resample on requests',async t=>{
+  const {collectMembers,publicMembers}=await import('./analytics.mjs');
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  const migrations=new URL('../packages/db/migrations/', import.meta.url);
+  for(const file of readdirSync(migrations).filter(f=>f.endsWith('.sql')).sort()) db.exec(readFileSync(new URL(file,migrations),'utf8'));
+  db.exec("PRAGMA foreign_keys=ON; INSERT INTO workspace(id) VALUES('default'),('second')");
+  function join(i) {
+    db.prepare('INSERT INTO user(id,name,email) VALUES(?,?,?)').run('u'+i,'test',i+'@example.invalid');
+    db.prepare("INSERT INTO membership(workspace_id,user_id,role) VALUES('default',?,?)").run('u'+i,i===0?'admin':'member');
+  }
+  for(let i=0;i<9;i++)join(i);
+  db.exec("INSERT INTO membership(workspace_id,user_id) VALUES('second','u0')");
+  assert.throws(()=>db.exec("INSERT INTO membership(workspace_id,user_id) VALUES('default','u0')"));
+  const kv=new Map();
+  const CACHE={get:async(k,type)=>type==='json'?JSON.parse(kv.get(k)??'null'):kv.get(k),put:async(k,v)=>kv.set(k,v)};
+  const env={CACHE,DB:{prepare:q=>({first:async()=>db.prepare(q).get()})}};
+  const day=86400000;
+  await collectMembers(env,day);
+  assert.equal(kv.size,0);
+  env.PUBLIC_MEMBER_COUNTS='enabled';
+  await collectMembers(env,day);
+  join(9);join(10);
+  await collectMembers(env,day+100);
+  assert.deepEqual(await publicMembers(CACHE,day+100),{checkedAt:day});
+  await collectMembers(env,2*day);
+  assert.deepEqual(await publicMembers(CACHE,2*day),{checkedAt:2*day,minimum:10});
+  db.exec("DELETE FROM user WHERE id='u1'; DELETE FROM membership WHERE user_id='u2'");
+  await collectMembers(env,3*day);
+  assert.deepEqual(await publicMembers(CACHE,3*day),{checkedAt:3*day});
+  assert.equal(await publicMembers(CACHE,4*day),undefined);
+});
+
+test('public reply coverage requires both cohorts and ignores unlisted boards',()=>{
+  const counts=(n,r)=>summary([{board:'rfc',kind:'open',posts:n,answered:r,comments:r,votes:0,downvotes:0}],0,new Date(),[{id:'rfc',kind:'rfc'}]);
+  assert.equal(counts(20,10).withReplies,10);
+  assert.equal(counts(19,10).withReplies,undefined);
+  assert.equal(counts(20,9).withReplies,undefined);
+});
