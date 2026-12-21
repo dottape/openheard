@@ -15,6 +15,20 @@ const fixture = (name: string) => readFileSync(FIXTURES + name, "utf8");
 const brandOf = (file: string, url: string, css: string[] = []) => suggestBrand(parsePage(fixture(file), url), css.map(fixture));
 
 describe("brand extraction from saved pages", () => {
+  it("only collects metadata from page tags, including after raw text and comments", () => {
+    const page = parsePage(
+      '<!-- <meta name="theme-color" content="hidden"> -->' +
+      '<script data-test=">"><meta name="theme-color" content="script"></SCRIPT >' +
+      '<style>/* <meta name="theme-color" content="style"> */</style>' +
+      '<title>Brand&amp;Co</title><meta name="theme-color" content="#abc">' +
+      '<script><meta name="theme-color" content="unfinished">',
+      "https://acme.example/",
+    );
+    expect(page.themeColors).toEqual(["#abc"]);
+    expect(page.inlineCss).toContain("/*");
+    expect(page.siteName).toBe("Brand&Co");
+  });
+
   it("dark product site with no brand colour in its HTML: name, dark, font, touch icon, default accent", () => {
     const b = brandOf("dark-saas.html", "https://northwind.example/");
     expect(b).toMatchObject({ name: "Northwind", theme: "dark", font: "Inter", accent: null });
