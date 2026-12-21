@@ -60,8 +60,14 @@ export function useVisitorTheme(workspaceId: string, fallback: "light" | "dark",
 }
 
 // Runs in <head> before the body paints. Kept tiny and self-contained.
-export function themeScript(workspaceId: string, fallback: "light" | "dark") {
-  return `(function(){try{var v=localStorage.getItem(${JSON.stringify(key(workspaceId))});var d=v==="dark"||(v==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches)||(v!=="light"&&v!=="auto"&&${fallback === "dark"});document.documentElement.classList.toggle("dark",d)}catch(e){}})()`;
+export function themeScriptProps(workspaceId: string, fallback: "light" | "dark") {
+  return {
+    "data-theme-key": key(workspaceId),
+    "data-fallback": fallback,
+    dangerouslySetInnerHTML: {
+      __html: `(function(){try{var s=document.currentScript.dataset;var v=localStorage.getItem(s.themeKey);var d=v==="dark"||(v==="auto"&&matchMedia("(prefers-color-scheme: dark)").matches)||(v!=="light"&&v!=="auto"&&s.fallback==="dark");document.documentElement.classList.toggle("dark",d)}catch(e){}})()`,
+    },
+  };
 }
 
 const WHITE = { r: 255, g: 255, b: 255 };
