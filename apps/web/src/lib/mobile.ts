@@ -260,7 +260,15 @@ async function handle(raw: Request) {
   const config = (env as unknown as { MOBILE_CLIENTS?: string }).MOBILE_CLIENTS;
   const providers = configuredProviders();
   if (!config || providers.length !== 1 || providers[0] !== "community" || url.origin !== "https://" + profile.host) return reject(404);
-  const clients = z.array(client).min(1).parse(JSON.parse(config));
+  // An issuer-only deployment consumes scoped bearer tokens. Exact loopback
+  // endpoints are registration metadata here, never a local redirect target.
+  const resourceClient = client.extend({
+    redirect: z.union([client.shape.redirect, z.string().refine(value => {
+      const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})\/oauth\/callback$/.exec(value);
+      return !!match && Number(match[1]) >= 1024 && Number(match[1]) <= 65535;
+    })]),
+  });
+  const clients = z.array(profile.oauthOnly ? resourceClient : client).min(1).parse(JSON.parse(config));
   if (new Set(clients.map(c => c.id)).size !== clients.length ||
       new Set(clients.map(c => c.redirect)).size !== clients.length ||
       clients.some(c => !profile.categories.some(b => b.id === c.board && b.kind !== "rfc"))) return reject(503);

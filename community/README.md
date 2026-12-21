@@ -132,3 +132,9 @@ Set `oauthOnly: true` to delegate registration and all sign-in, including admini
 Set OPENHEARD_MEMBER_COUNTS=enabled only for an authorized single-workspace installation with an existing CACHE binding. The scheduled job checks one UTC day key before querying membership. Count each default workspace membership once, including administrators. Return only a lower bound rounded down to tens, omitted below ten. Cache a suppression marker even when there is no publishable value. The key expires after 48 hours and the public snapshot reads only today's key. KV propagation or failure may delay a reading. Never re-run the scheduler to force publication.
 
 The public analytics response can include membership.checkedAt (UTC milliseconds), membership.minimum and withReplies. The latter counts visible posts with at least one public comment, including author replies, only when both the replied and unanswered groups reach ten. Never add it to posts. No account identifiers, message text, internal comments, member roles or private feedback are read into the response. Unset the build flag and rebuild to disable membership reporting.
+
+### Desktop and browser clients
+
+Issuer-only sites can accept a registered desktop application with an exact loopback callback of the form `http://127.0.0.1:PORT/oauth/callback` for ports 1024 through 65535. The resource server validates the issuer token and uses the configured client ID to select the board. Only the identity provider processes the desktop callback. The legacy authorization flow still accepts custom schemes only.
+
+The hosted browser sign-in uses the generic [Account Kit helper](../apps/web/src/lib/account-kit.ts) under its [Apache 2.0 license](../apps/web/src/lib/account-kit.LICENSE). The installation supplies the issuer, client ID and callback. Keep the verifier in the short-lived HttpOnly flow cookie and exchange a validated code through the configured service binding.

@@ -425,6 +425,28 @@ describe("Delegated mobile client", () => {
         headers: { "content-type": "application/json", "cf-connecting-ip": ip, authorization: "Bearer " + token, ...headers },
         body: value ? JSON.stringify(value) : undefined }));
     }
+    it("allows explicit localhost metadata only for issuer tokens and never redirects to it", async () => {
+      const before = profile.oauthOnly;
+      try {
+        profile.oauthOnly = true;
+        const desktop = { ...client, id: "reader-desktop", redirect: "http://127.0.0.1:46001/oauth/callback" };
+        settings.MOBILE_CLIENTS = JSON.stringify([client, desktop]);
+        introspect.mockResolvedValueOnce({ ...claims, client_id: desktop.id });
+        expect((await send("/me")).status).toBe(200);
+        const { mobile } = await import("./mobile");
+        const response = await mobile(new Request(authorize));
+        expect(response.status).toBe(401);
+        expect(response.headers.has("location")).toBe(false);
+        for (const redirect of ["http://localhost:46001/oauth/callback", "http://127.0.0.1:65536/oauth/callback",
+            "http://127.0.0.1:46001/oauth/callback?next=1", "http://192.0.2.1:46001/oauth/callback"]) {
+          settings.MOBILE_CLIENTS = JSON.stringify([{ ...desktop, redirect }]);
+          expect((await send("/me")).ok).toBe(false);
+        }
+      } finally {
+        if (before === undefined) delete profile.oauthOnly;
+        else profile.oauthOnly = before;
+      }
+    });
     it("rechecks the issuer on every request and never creates a local grant or web session", async () => {
       const { sql } = await import("drizzle-orm");
       const response = await send("/me");
