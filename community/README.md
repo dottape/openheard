@@ -127,6 +127,10 @@ Enabling this setting requires a new sign-in on existing sessions. Roles come fr
 
 Set `oauthOnly: true` to delegate registration and all sign-in, including administrator access, to that issuer. First confirm that each administrator has a verified issuer identity with the same stable subject and email as their local account. Local sessions without a live grant and legacy mobile credentials are rejected. Only issuer-issued, scoped access tokens can use the mobile resource API. Local workspace records still hold roles and content ownership. Leave the flag unset or false to retain the configured provider and recovery options.
 
+OAuth-only boards start browser sign-in at `/login` on the board host. This creates a host-only state cookie before the browser visits the configured issuer's `/oauth/authorize`. Use `/account/return` on the board as the exact redirect URI. Keep `identityOrigin` stable when changing the hosted login domain to preserve subject verification. A missing OAuth client stops sign-in instead of falling back to the legacy challenge flow.
+
+The mobile API on these boards only accepts scoped issuer tokens. Native clients start authentication on the issuer and send the resulting access token to the board's resource endpoints. The legacy mobile authorization, social start and token exchange paths are unavailable in this mode.
+
 ## Optional membership snapshot
 
 Set OPENHEARD_MEMBER_COUNTS=enabled only for an authorized single-workspace installation with an existing CACHE binding. The scheduled job checks one UTC day key before querying membership. Count each default workspace membership once, including administrators. Return only a lower bound rounded down to tens, omitted below ten. Cache a suppression marker even when there is no publishable value. The key expires after 48 hours and the public snapshot reads only today's key. KV propagation or failure may delay a reading. Never re-run the scheduler to force publication.
