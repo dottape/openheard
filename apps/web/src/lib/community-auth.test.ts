@@ -155,6 +155,7 @@ describe("selected authentication providers", () => {
     expect(response.headers.has("set-cookie")).toBe(false);
     expect(await h.db.select().from(schema.user)).toMatchObject([{ role: "member", emailVerified: false }]);
     expect(await h.db.select().from(schema.membership)).toMatchObject([{ role: "member" }]);
+    expect(await h.db.select().from(schema.account)).toMatchObject([{ providerId: "credential", issuer: "local:credential" }]);
     expect(auth.options.account?.accountLinking?.enabled).toBe(false);
     expect((await auth.handler(request(profile.signInPath.slice(1), input))).status).toBe(404);
     expect(h.fetch).not.toHaveBeenCalled();

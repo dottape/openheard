@@ -101,7 +101,12 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
       },
     },
     trustedOrigins: [env.BETTER_AUTH_URL, ...(raw ? [`https://*.${raw}`, `http://*.${raw}`, `http://*.${raw}:*`] : [])],
-    account: { accountLinking: { enabled: false }, encryptOAuthTokens: true },
+    account: {
+      accountLinking: { enabled: false },
+      encryptOAuthTokens: true,
+      // Our deployed schema retains the required issuer column from Better Auth 1.7.1.
+      additionalFields: { issuer: { type: "string", required: true, input: false, returned: false } },
+    },
     ...(google
       ? { socialProviders: { google: { clientId: googleId, clientSecret: googleSecret } } }
       : {}),
@@ -138,6 +143,15 @@ export function createAuth(opts?: { demo?: boolean; hostedUser?: HostedUser }) {
       },
     },
     databaseHooks: {
+      account: {
+        create: {
+          before: async (account) => {
+            if (account.providerId === "credential") return { data: { ...account, issuer: "local:credential" } };
+            if (account.providerId === "google") return { data: { ...account, issuer: "https://accounts.google.com" } };
+            return false;
+          },
+        },
+      },
       session: {
         create: {
           before: async (session, ctx) => {

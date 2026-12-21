@@ -61,7 +61,7 @@ to the default workspace. Other boards and workspaces keep their stored data.
 
 ## Build and installation
 
-Use a disposable checkout, Node 26 and Bun 1.3.11. Apply the profile once
+Use a disposable checkout, Node 26 and Bun 1.5.0. Apply the profile once
 before building or installing the database.
 
 ```sh
@@ -69,8 +69,8 @@ OPENHEARD_BUILD_COPY=1 node community/profile.mjs ../my-profile
 bun install --frozen-lockfile
 node --test community/*.test.mjs
 bun run --filter web test
+bun run build  # generates the TanStack route types
 bun run check-types
-bun run build
 node community/profile.mjs --categories > ../seed-boards.sql
 ```
 
