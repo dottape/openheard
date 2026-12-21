@@ -69,8 +69,8 @@ OPENHEARD_BUILD_COPY=1 node community/profile.mjs ../my-profile
 bun install --frozen-lockfile
 node --test community/*.test.mjs
 bun run --filter web test
+bun run build  # generates the TanStack route types
 bun run check-types
-bun run build
 node community/profile.mjs --categories > ../seed-boards.sql
 ```
 
