@@ -5,6 +5,7 @@ import { profile } from "@openheard/db/community";
 import { env } from "@openheard/env/server";
 import { z } from "zod";
 import { beginMobileConsent, boundedRequest, digest, secret } from "./mobile";
+import { begin, finish } from "./account-kit";
 import { isConsentLanguage } from "./mobile-consent";
 
 const flow = "__Host-community-login";
@@ -41,20 +42,18 @@ async function handle(request: Request) {
   const client = profile.hostedOAuthClientId;
   const providers = configuredProviders();
   if (!host || providers.length !== 1 || providers[0] !== "community" || url.origin !== "https://" + profile.host) return fail(404);
+  const config = client && { issuer: host, clientId: client, redirectUri: url.origin + "/account/return", scope: "profile" };
   if (url.pathname === "/api/identity/start" || url.pathname === "/login") {
     if (request.method !== "GET") return fail(405);
     const target = destination(url.searchParams.get("redirect") ?? "/", url.origin);
     if (!target || (profile.oauthOnly && target.pathname === "/api/mobile/v1/authorize")) return fail(400);
-    const state = secret();
-    const verifier = secret();
-    const login = new URL(client ? "/oauth/authorize" : "/login", host);
-    if (client) {
-      login.search = new URLSearchParams({
-        response_type: "code", client_id: client, redirect_uri: url.origin + "/account/return",
-        scope: "profile", code_challenge_method: "S256", code_challenge: await digest(verifier),
-      }).toString();
-    } else login.searchParams.set("challenge", await digest(verifier));
-    login.searchParams.set("state", state);
+    const authorization = config ? await begin(config) : null;
+    const { state, verifier } = authorization?.pending ?? { state: secret(), verifier: secret() };
+    const login = authorization?.url ?? new URL("/login", host);
+    if (!authorization) {
+      login.searchParams.set("challenge", await digest(verifier));
+      login.searchParams.set("state", state);
+    }
     const next = encodeURIComponent(target.pathname + target.search + target.hash);
     if (next.length > 3400) return fail(400);
     return redirect(login.href, [
@@ -78,13 +77,12 @@ async function handle(request: Request) {
   const clear = flow + "=; Path=/; Secure; HttpOnly; Max-Age=0; SameSite=" + (client ? "Lax" : "None");
   let language: Parameters<typeof beginMobileConsent>[3];
   let verified: z.infer<typeof proof> & { grantId?: string };
-  if (client) {
-    const params = url.searchParams;
-    if (params.get("iss") !== host || params.get("state") !== state || params.size !== 3) return fail(400);
-    if (params.get("error") === "access_denied") return redirect(url.origin + "/", [clear]);
-    const code = params.get("code");
-    if (!code || code.length > 1024) return fail(400);
-    const result = grant.safeParse(await service.communityExchange({ code, verifier }, request.headers.get("cf-connecting-ip") || ""));
+  if (config) {
+    let exchange;
+    try { exchange = finish(config, { state, verifier }, url); }
+    catch { return fail(400); }
+    if (!exchange) return redirect(url.origin + "/", [clear]);
+    const result = grant.safeParse(await service.communityExchange(exchange, request.headers.get("cf-connecting-ip") || ""));
     if (!result.success) return fail(401);
     verified = result.data;
   } else {
