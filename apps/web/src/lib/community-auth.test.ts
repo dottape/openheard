@@ -266,6 +266,17 @@ describe("Delegated mobile client", () => {
       }));
       return { finish, target };
     }
+    it("never downgrades an OAuth-only board to the old challenge flow without its client", async () => {
+      profile.oauthOnly = true;
+      const { hostedLogin } = await import("./hosted-login");
+      for (const path of ["/login", "/api/identity/start", "/api/identity/callback"]) {
+        const response = await hostedLogin(new Request(h.origin + path));
+        expect(response.status).toBe(503);
+        expect(response.headers.has("location")).toBe(false);
+        expect(response.headers.has("set-cookie")).toBe(false);
+      }
+      expect(issuer().hostedRedeem).not.toHaveBeenCalled();
+    });
     it("blocks alternate sign-in and local signup for issuer-only deployments", async () => {
       Object.assign(profile, { hostedOAuthClientId: "forum-web", oauthOnly: true });
       for (const action of ["sign-in/email", "sign-up/email", "request-password-reset", profile.signInPath.slice(1)]) {
@@ -425,6 +436,18 @@ describe("Delegated mobile client", () => {
         headers: { "content-type": "application/json", "cf-connecting-ip": ip, authorization: "Bearer " + token, ...headers },
         body: value ? JSON.stringify(value) : undefined }));
     }
+    it("never starts legacy mobile login or linking on an issuer-only board", async () => {
+      profile.oauthOnly = true;
+      const start = vi.fn();
+      Object.assign(settings.MOBILE_IDENTITY!, { start });
+      for (const authorization of ["", "Bearer " + "x".repeat(43), "Bearer " + token]) {
+        const response = await send("/social/start", {}, { authorization });
+        expect(response.status).toBe(authorization.endsWith(token) ? 403 : 401);
+        expect(response.headers.has("location")).toBe(false);
+      }
+      expect(start).not.toHaveBeenCalled();
+      expect(introspect).not.toHaveBeenCalled();
+    });
     it("allows explicit localhost metadata only for issuer tokens and never redirects to it", async () => {
       const before = profile.oauthOnly;
       try {

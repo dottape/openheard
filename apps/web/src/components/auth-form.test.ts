@@ -2,7 +2,7 @@ import { profile } from "@openheard/db/community";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AuthForm } from "./auth-form";
+import { AuthForm, hostedLoginPath } from "./auth-form";
 
 vi.mock("@/lib/auth-client", () => ({ authClient: {} }));
 vi.mock("@tanstack/react-router", () => ({ Link: ({children}: {children: ReactNode}) => children }));
@@ -46,4 +46,13 @@ it("offers only the hosted action in OAuth-only mode", () => {
   const html = renderToStaticMarkup(createElement(AuthForm, {onSuccess() {}}));
   expect(html).toContain("Sign in with");
   expect(html).not.toMatch(/Administrator access|Create account|<form|<input/);
+});
+
+it("starts issuer-only sign-in at the board login preserving the return path", () => {
+  const page = new URL("https://community.example/roadmap?board=reader#updates");
+  profile.oauthOnly = true;
+  expect(hostedLoginPath(page)).toBe("/login?redirect=%2Froadmap%3Fboard%3Dreader%23updates");
+  expect(hostedLoginPath(new URL("/login?redirect=%2Fideas", page))).toBe("/login?redirect=%2Fideas");
+  profile.oauthOnly = false;
+  expect(hostedLoginPath(page)).toBe("/api/identity/start?redirect=%2Froadmap%3Fboard%3Dreader%23updates");
 });

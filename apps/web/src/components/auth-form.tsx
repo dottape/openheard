@@ -12,6 +12,13 @@ export function AuthForm(props: Props) {
 
 const field = "mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-foreground";
 
+export function hostedLoginPath(current: URL) {
+  const next = current.pathname === "/login" ? current.searchParams.get("redirect") || "/"
+    : current.pathname + current.search + current.hash;
+  const entry = profile.oauthOnly ? "/login" : "/api/identity/start";
+  return entry + "?redirect=" + encodeURIComponent(next);
+}
+
 function CommunityForm({ onSuccess }: Props) {
   const [mode, setMode] = useState<"email" | "confirm" | "admin">("email");
   const [email, setEmail] = useState("");
@@ -49,12 +56,7 @@ function CommunityForm({ onSuccess }: Props) {
   }
 
   if (profile.hostedLoginOrigin && (profile.oauthOnly || mode !== "admin")) {
-    const launch = () => {
-      const current = new URL(window.location.href);
-      const next = current.pathname === "/login" ? current.searchParams.get("redirect") || "/"
-        : current.pathname + current.search + current.hash;
-      window.location.assign("/api/identity/start?redirect=" + encodeURIComponent(next));
-    };
+    const launch = () => window.location.assign(hostedLoginPath(new URL(window.location.href)));
     return <div className="flex flex-col gap-4 text-sm">
       <Button full size="lg" type="button" onClick={launch}>Sign in with {profile.products[0].name}</Button>
       {!profile.oauthOnly && <button type="button" className="text-xs text-muted-foreground hover:underline"

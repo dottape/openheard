@@ -42,6 +42,7 @@ async function handle(request: Request) {
   const client = profile.hostedOAuthClientId;
   const providers = configuredProviders();
   if (!host || providers.length !== 1 || providers[0] !== "community" || url.origin !== "https://" + profile.host) return fail(404);
+  if (profile.oauthOnly && !client) return fail(503);
   const config = client && { issuer: host, clientId: client, redirectUri: url.origin + "/account/return", scope: "profile" };
   if (url.pathname === "/api/identity/start" || url.pathname === "/login") {
     if (request.method !== "GET") return fail(405);
