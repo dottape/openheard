@@ -74,5 +74,5 @@
     "oxc-transform-react": "^0.149.0",
     "typescript": "catalog:"
   },
-  "packageManager": "bun@1.3.11"
+  "packageManager": "bun@1.5.0"
 }
