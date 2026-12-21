@@ -1,5 +1,5 @@
 import * as Alchemy from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { config } from "dotenv";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -38,29 +38,29 @@ export const web = Cloudflare.Website.Vite("web", {
     UPLOADS: uploads,
     UPLOAD_USER_LIMIT: uploadUserLimit,
     UPLOAD_IP_LIMIT: uploadIpLimit,
-    BETTER_AUTH_SECRET: Config.redacted("BETTER_AUTH_SECRET"),
-    BETTER_AUTH_URL: Config.string("BETTER_AUTH_URL").pipe(Config.withDefault("")),
-    ROOT_DOMAIN: Config.string("ROOT_DOMAIN").pipe(Config.withDefault("")),
-    OG_IMAGE_URL: Config.string("OG_IMAGE_URL").pipe(Config.withDefault("")),
+    BETTER_AUTH_SECRET: Config.Redacted("BETTER_AUTH_SECRET"),
+    BETTER_AUTH_URL: Config.String("BETTER_AUTH_URL").pipe(Config.withDefault("")),
+    ROOT_DOMAIN: Config.String("ROOT_DOMAIN").pipe(Config.withDefault("")),
+    OG_IMAGE_URL: Config.String("OG_IMAGE_URL").pipe(Config.withDefault("")),
     // Self-hosters point the footer at their own policies and their fork.
-    LEGAL_TERMS_URL: Config.string("LEGAL_TERMS_URL").pipe(Config.withDefault("")),
-    LEGAL_PRIVACY_URL: Config.string("LEGAL_PRIVACY_URL").pipe(Config.withDefault("")),
-    SOURCE_URL: Config.string("SOURCE_URL").pipe(Config.withDefault("")),
-    EMAIL_FROM: Config.string("EMAIL_FROM").pipe(Config.withDefault("")),
-    EMAIL_FROM_NAME: Config.string("EMAIL_FROM_NAME").pipe(Config.withDefault("")),
-    EMAIL_REPLY_TO: Config.string("EMAIL_REPLY_TO").pipe(Config.withDefault("")),
-    GOOGLE_CLIENT_ID: Config.string("GOOGLE_CLIENT_ID").pipe(Config.withDefault("")),
-    GOOGLE_CLIENT_SECRET: Config.string("GOOGLE_CLIENT_SECRET").pipe(Config.withDefault("")),
-    CF_ACCESS_TEAM_DOMAIN: Config.string("CF_ACCESS_TEAM_DOMAIN").pipe(Config.withDefault("")),
-    CF_ACCESS_AUD: Config.string("CF_ACCESS_AUD").pipe(Config.withDefault("")),
-    STRIPE_SECRET_KEY: Config.string("STRIPE_SECRET_KEY").pipe(Config.withDefault("")),
-    STRIPE_WEBHOOK_SECRET: Config.string("STRIPE_WEBHOOK_SECRET").pipe(Config.withDefault("")),
-    STRIPE_PRICE_MONTHLY: Config.string("STRIPE_PRICE_MONTHLY").pipe(Config.withDefault("")),
-    STRIPE_PRICE_YEARLY: Config.string("STRIPE_PRICE_YEARLY").pipe(Config.withDefault("")),
+    LEGAL_TERMS_URL: Config.String("LEGAL_TERMS_URL").pipe(Config.withDefault("")),
+    LEGAL_PRIVACY_URL: Config.String("LEGAL_PRIVACY_URL").pipe(Config.withDefault("")),
+    SOURCE_URL: Config.String("SOURCE_URL").pipe(Config.withDefault("")),
+    EMAIL_FROM: Config.String("EMAIL_FROM").pipe(Config.withDefault("")),
+    EMAIL_FROM_NAME: Config.String("EMAIL_FROM_NAME").pipe(Config.withDefault("")),
+    EMAIL_REPLY_TO: Config.String("EMAIL_REPLY_TO").pipe(Config.withDefault("")),
+    GOOGLE_CLIENT_ID: Config.String("GOOGLE_CLIENT_ID").pipe(Config.withDefault("")),
+    GOOGLE_CLIENT_SECRET: Config.String("GOOGLE_CLIENT_SECRET").pipe(Config.withDefault("")),
+    CF_ACCESS_TEAM_DOMAIN: Config.String("CF_ACCESS_TEAM_DOMAIN").pipe(Config.withDefault("")),
+    CF_ACCESS_AUD: Config.String("CF_ACCESS_AUD").pipe(Config.withDefault("")),
+    STRIPE_SECRET_KEY: Config.String("STRIPE_SECRET_KEY").pipe(Config.withDefault("")),
+    STRIPE_WEBHOOK_SECRET: Config.String("STRIPE_WEBHOOK_SECRET").pipe(Config.withDefault("")),
+    STRIPE_PRICE_MONTHLY: Config.String("STRIPE_PRICE_MONTHLY").pipe(Config.withDefault("")),
+    STRIPE_PRICE_YEARLY: Config.String("STRIPE_PRICE_YEARLY").pipe(Config.withDefault("")),
     // Server-side revenue tracking. Empty means no analytics call is ever made.
-    OPENPANEL_CLIENT_ID: Config.string("OPENPANEL_CLIENT_ID").pipe(Config.withDefault("")),
-    OPENPANEL_CLIENT_SECRET: Config.string("OPENPANEL_CLIENT_SECRET").pipe(Config.withDefault("")),
-    OPENPANEL_URL: Config.string("OPENPANEL_URL").pipe(Config.withDefault("")),
+    OPENPANEL_CLIENT_ID: Config.String("OPENPANEL_CLIENT_ID").pipe(Config.withDefault("")),
+    OPENPANEL_CLIENT_SECRET: Config.String("OPENPANEL_CLIENT_SECRET").pipe(Config.withDefault("")),
+    OPENPANEL_URL: Config.String("OPENPANEL_URL").pipe(Config.withDefault("")),
   },
   dev: {
     port: 3001,

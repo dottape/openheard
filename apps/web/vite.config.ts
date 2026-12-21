@@ -45,7 +45,7 @@ export default defineConfig({
       build: {
         // One server file. Split chunks can import each other in a cycle on workerd
         // and evaluate a drizzle table before its base class exists.
-        rolldownOptions: { output: { inlineDynamicImports: true, codeSplitting: false } },
+        rolldownOptions: { output: { codeSplitting: false } },
       },
     },
   },

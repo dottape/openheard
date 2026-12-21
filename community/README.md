@@ -61,7 +61,7 @@ to the default workspace. Other boards and workspaces keep their stored data.
 
 ## Build and installation
 
-Use a disposable checkout, Node 26 and Bun 1.3.11. Apply the profile once
+Use a disposable checkout, Node 26 and Bun 1.5.0. Apply the profile once
 before building or installing the database.
 
 ```sh

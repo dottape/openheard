@@ -12,7 +12,7 @@
     "dotenv": "catalog:",
     "zod": "catalog:",
     "@libsql/client": "catalog:",
-    "drizzle-orm": "^0.45.2",
+    "drizzle-orm": "^0.45.4",
     "@openheard/db": "workspace:*"
   },
   "devDependencies": {
