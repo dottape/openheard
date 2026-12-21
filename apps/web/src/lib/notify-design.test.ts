@@ -5,7 +5,7 @@ import { changelogEmail, confirmSubscriptionEmail, statusChangeEmail } from "./n
 const last = profile.products.at(-1)!;
 
 const origin = "https://" + profile.host;
-const confirmUrl = origin + "/changelog/confirm?t=" + "a".repeat(265) + "&v=1";
+const confirmUrl = origin + "/changelog/confirm?t=" + "a".repeat(265) + "&v=1&lang=en";
 const unsubs = [{ url: origin + "/unsubscribe?t=sample", label: "Unsubscribe" }];
 const confirmation = confirmSubscriptionEmail({ workspaceName: profile.products[0].name, product: "both", confirmUrl });
 const release = changelogEmail({
@@ -50,7 +50,7 @@ describe("Community email design", () => {
   });
 
   it("provides an escaped, wrappable link for people who cannot use the button", () => {
-    const safe = confirmUrl.replace("&", "&amp;");
+    const safe = confirmUrl.replaceAll("&", "&amp;");
     expect(confirmation.html).toContain(`href="${safe}"`);
     expect(confirmation.html).toContain(`>${safe}</a>`);
     expect(confirmation.html).toContain("word-break: break-all");

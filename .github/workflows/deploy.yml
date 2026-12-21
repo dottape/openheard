@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
 concurrency: deploy-prod
+permissions:
+  contents: read
 jobs:
   deploy:
     if: github.repository == 'Heilonng23/openheard'

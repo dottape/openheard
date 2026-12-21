@@ -10,7 +10,7 @@ import { SignInDialog } from "../components/sign-in-dialog";
 import { getWorkspace } from "../functions/workspace";
 import { officialWidgetSrc } from "../lib/official-widget";
 import type { MissingWorkspace } from "../lib/session";
-import { brandForeground, themeScript, useVisitorTheme } from "../lib/visitor-theme";
+import { brandForeground, themeScriptProps, useVisitorTheme } from "../lib/visitor-theme";
 import appCss from "../index.css?url";
 import geistLatinFont from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 
@@ -65,7 +65,9 @@ export const Route = createRootRouteWithContext<RouterAppContext>()({
       ? [
           { src: `${OPENPANEL_URL}/op1.js`, defer: true, async: true },
           {
-            children: `window.op=window.op||function(){(window.op.q=window.op.q||[]).push(arguments)};window.op('init',${JSON.stringify({ clientId: OPENPANEL_CLIENT_ID, apiUrl: `${OPENPANEL_URL}/api`, trackScreenViews: true, trackOutgoingLinks: true, trackAttributes: true })});`,
+            "data-client-id": OPENPANEL_CLIENT_ID,
+            "data-api-url": `${OPENPANEL_URL}/api`,
+            children: `window.op=window.op||function(){(window.op.q=window.op.q||[]).push(arguments)};(function(s){window.op('init',{clientId:s.clientId,apiUrl:s.apiUrl,trackScreenViews:true,trackOutgoingLinks:true,trackAttributes:true})})(document.currentScript.dataset);`,
           },
         ]
       : [],
@@ -170,7 +172,7 @@ function RootDocument() {
     // told not to flag the difference on <html>.
     <html lang="en" className={theme} style={accent} data-brand={accentColor && visitorPage ? "" : undefined} suppressHydrationWarning>
       <head>
-        {visitorPage ? <script dangerouslySetInnerHTML={{ __html: themeScript(data.workspace.id, workspaceTheme) }} /> : null}
+        {visitorPage ? <script {...themeScriptProps(data.workspace.id, workspaceTheme)} /> : null}
         <HeadContent />
       </head>
       <body>

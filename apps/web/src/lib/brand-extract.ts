@@ -68,9 +68,9 @@ const largest = (sizes: string | undefined) => Math.max(0, ...(sizes ?? "").spli
 const isRaster = (url: string) => !/\.(svg|ico)(\?|#|$)/i.test(url) && !url.startsWith("data:");
 
 export function parsePage(html: string, url: string): PageInfo {
-  // Scripts can hold anything that looks like a tag; drop them first.
-  const doc = html.replace(/<script\b[\s\S]*?<\/script>/gi, "").replace(/<!--[\s\S]*?-->/g, "");
-  const meta: Record<string, string[]> = {};
+  const styles: string[] = [];
+  let titleText: string | undefined;
+  const meta: Record<string, string[]> = Object.create(null);
   const touch: { href: string; size: number }[] = [];
   const icons: { href: string; size: number }[] = [];
   const stylesheets: string[] = [];
@@ -82,8 +82,28 @@ export function parsePage(html: string, url: string): PageInfo {
   const bodyClasses: string[] = [];
   const htmlClasses: string[] = [];
 
-  for (const m of doc.matchAll(/<(meta|link|img|html|body)\b([^>]*)>/gi)) {
+  // Extract hints only. Skip comments and raw text in place so their contents
+  // and fragments on either side cannot be reinterpreted as metadata.
+  const tags = /<!--|<([a-z][\w:-]*)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
+  for (let m; (m = tags.exec(html)); ) {
+    if (m[0] === "<!--") {
+      const end = html.indexOf("-->", tags.lastIndex);
+      if (end < 0) break;
+      tags.lastIndex = end + 3;
+      continue;
+    }
     const tag = m[1].toLowerCase();
+    if (tag === "script" || tag === "style" || tag === "title" || tag === "textarea") {
+      const close = new RegExp("</" + tag + "\\s*>", "gi");
+      close.lastIndex = tags.lastIndex;
+      const end = close.exec(html);
+      if (!end) break;
+      if (tag === "style") styles.push(html.slice(tags.lastIndex, end.index));
+      if (tag === "title") titleText ??= html.slice(tags.lastIndex, end.index);
+      tags.lastIndex = close.lastIndex;
+      continue;
+    }
+    if (!["meta", "link", "img", "html", "body"].includes(tag)) continue;
     const a = attrs(m[2]);
     if (tag === "meta") {
       const key = (a.name ?? a.property ?? "").toLowerCase();
@@ -114,8 +134,8 @@ export function parsePage(html: string, url: string): PageInfo {
   }
   tileColor ??= meta["msapplication-tilecolor"]?.[0] ?? null;
 
-  const inlineCss = [...doc.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join("\n");
-  const title = decode(doc.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim();
+  const inlineCss = styles.join("\n");
+  const title = decode(titleText ?? "").trim();
   const siteName =
     [meta["og:site_name"]?.[0], meta["application-name"]?.[0], ...logoAlts.map(nameFromAlt)].map((n) => (n ? brandLike(n) : null)).find(Boolean) ??
     nameFromTitle(title, url) ??
